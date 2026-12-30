@@ -14960,7 +14960,6 @@ function ProductsPage({
   const [isCategoryDialogOpen, setIsCategoryDialogOpen] = useState(false);
   const [form, setForm] = useState<ProductFormState>(() => defaultProductForm([], 0));
   const [categoryName, setCategoryName] = useState('');
-  const [categoryCode, setCategoryCode] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const editingProduct = products.find((product) => product.id === editingProductId);
@@ -14980,13 +14979,11 @@ function ProductsPage({
     mutationFn: () =>
       createProductCategory({
         name: categoryName.trim(),
-        code: categoryCode.trim().toUpperCase(),
         status: 'ACTIVE',
       }),
     onSuccess: async (category) => {
       await queryClient.invalidateQueries({ queryKey: ['product-categories'] });
       setCategoryName('');
-      setCategoryCode('');
       setIsCategoryDialogOpen(false);
       setMessage(`${category.name} category saved.`);
     },
@@ -15084,23 +15081,39 @@ function ProductsPage({
       if (!rows.length) throw new Error('The worksheet contains no product rows.');
       if (rows.length > 500) throw new Error('Import at most 500 products at a time.');
       const seen = new Set<string>();
-      const prepared = rows.map(({ row, rowNumber }) => {
-        let product: ProductRequest;
-        try {
-          product = productRequestFromWorksheetRow(row, importCategories, organization.defaultProductVatCategory, rowNumber);
-        } catch (caughtError) {
-          const detail = caughtError instanceof Error ? caughtError.message : 'Invalid product data.';
-          throw new Error(/^Row \d+:/.test(detail) ? detail : `Row ${rowNumber}: ${detail}`);
-        }
-        if (!product.sku) throw new Error(`Row ${rowNumber}: SKU is required.`);
-        if (seen.has(product.sku)) throw new Error(`Row ${rowNumber}: SKU ${product.sku} appears more than once.`);
-        seen.add(product.sku);
+      const suppliersByRow = new Map<number, Supplier>();
+      for (const { row, rowNumber } of rows) {
+        const sku = worksheetText(row, 'SKU').toUpperCase();
+        if (!sku) throw new Error(`Row ${rowNumber}: SKU is required.`);
+        if (seen.has(sku)) throw new Error(`Row ${rowNumber}: SKU ${sku} appears more than once.`);
+        seen.add(sku);
         const supplierName = worksheetText(row, 'Supplier Name', 'Supplier', 'Supplier Code');
         if (!supplierName) throw new Error(`Row ${rowNumber}: Supplier Name is required.`);
         const matches = importSuppliers.filter((supplier) => supplier.status === 'ACTIVE' &&
           [supplier.name, supplier.supplierCode].some((value) => value && normalizeWorksheetLookupValue(value) === normalizeWorksheetLookupValue(supplierName)));
         if (matches.length !== 1) throw new Error(`Row ${rowNumber}: Supplier must match one active supplier by name or code.`);
-        return { rowNumber, product: { ...product, supplierId: matches[0].id } };
+        suppliersByRow.set(rowNumber, matches[0]);
+      }
+      const categoriesWithMissing = await ensureWorksheetCategories(rows, importCategories);
+      if (categoriesWithMissing.length > importCategories.length) {
+        await queryClient.invalidateQueries({ queryKey: ['product-categories'] });
+      }
+      const prepared = rows.map(({ row, rowNumber }) => {
+        let product: ProductRequest;
+        try {
+          product = productRequestFromWorksheetRow(
+            row,
+            categoriesWithMissing,
+            organization.defaultProductVatCategory,
+            rowNumber,
+          );
+        } catch (caughtError) {
+          const detail = caughtError instanceof Error ? caughtError.message : 'Invalid product data.';
+          throw new Error(/^Row \d+:/.test(detail) ? detail : `Row ${rowNumber}: ${detail}`);
+        }
+        const supplier = suppliersByRow.get(rowNumber);
+        if (!supplier) throw new Error(`Row ${rowNumber}: Supplier could not be resolved.`);
+        return { rowNumber, product: { ...product, supplierId: supplier.id } };
       });
       setImportRows(prepared);
     } catch (caughtError) {
@@ -15345,7 +15358,7 @@ function ProductsPage({
           <section className="panel-card catalog-dialog-card catalog-import-dialog" role="dialog" aria-modal="true" aria-label="Import products">
             <PanelHeader icon="bi-file-earmark-spreadsheet" title="Import products" action={<button className="icon-button" type="button" aria-label="Close import dialog" disabled={importBusy} onClick={() => setImportDialogOpen(false)}><i className="bi bi-x-lg" aria-hidden="true" /></button>} />
             <p><strong>{importFileName}</strong></p>
-            <p>Each row needs a product name, unique SKU, category, supplier, selling price and buying price. Use existing active categories and suppliers. This import adds products and does not update existing items.</p>
+            <p>Each row needs a product name, unique SKU, category name, supplier, selling price and buying price. Missing categories are created automatically; suppliers must match an active supplier. This import adds products and does not update existing items.</p>
             {importError && <p className="message-banner error" role="alert">{importError}</p>}
             {importBusy && <p role="status">Processing...</p>}
             {importRows.length > 0 && <><p>{importRows.length} product{importRows.length === 1 ? '' : 's'} ready to import.</p><div className="catalog-import-preview"><table><thead><tr><th>Row</th><th>Product</th><th>SKU</th><th>Supplier</th><th>Selling price</th></tr></thead><tbody>{importRows.map(({ rowNumber, product }) => <tr key={rowNumber}><td>{rowNumber}</td><td>{product.name}</td><td>{product.sku}</td><td>{suppliers.find((supplier) => supplier.id === product.supplierId)?.name}</td><td>{formatMoney(product.unitPrice, organization.currencyCode)}</td></tr>)}</tbody></table></div></>}
@@ -15809,15 +15822,6 @@ function ProductsPage({
                   maxLength={120}
                   value={categoryName}
                   onChange={(event) => setCategoryName(event.target.value)}
-                />
-              </label>
-              <label className="field-stack">
-                <span>Category Code</span>
-                <input
-                  required
-                  maxLength={40}
-                  value={categoryCode}
-                  onChange={(event) => setCategoryCode(event.target.value.toUpperCase())}
                 />
               </label>
               <FormMessages error={error} message="" />
@@ -22187,7 +22191,6 @@ const productCatalogWorksheetHeaders = [
   'Product Name',
   'SKU',
   'Barcode',
-  'Category Code',
   'Category Name',
   'Supplier Name',
   'Department',
@@ -22247,11 +22250,6 @@ async function readCatalogWorksheetRows(file: File): Promise<{ row: WorksheetRow
   });
 }
 
-type WorksheetCategoryReference = {
-  code: string;
-  name: string;
-};
-
 function normalizeWorksheetRow(row: WorksheetRow) {
   return Object.fromEntries(
     Object.entries(row).map(([key, value]) => [normalizeWorksheetKey(key), value]),
@@ -22278,13 +22276,6 @@ function normalizeWorksheetLookupValue(value: string) {
     .replace(/[\u2019\u2018]/g, "'")
     .replace(/\s+/g, ' ')
     .toLowerCase();
-}
-
-function worksheetCategoryReference(row: WorksheetRow): WorksheetCategoryReference {
-  return {
-    code: worksheetText(row, 'Category Code').toUpperCase(),
-    name: worksheetText(row, 'Category Name', 'Category'),
-  };
 }
 
 function requiredWorksheetText(row: WorksheetRow, rowNumber: number, label: string) {
@@ -22367,48 +22358,44 @@ function productRequestFromWorksheetRow(
 }
 
 async function ensureWorksheetCategories(
-  rows: WorksheetRow[],
+  rows: { row: WorksheetRow; rowNumber: number }[],
   existingCategories: ProductCategory[],
-) {
-  const categoriesByCode = new Map(
-    existingCategories.map((category) => [category.code.toUpperCase(), category]),
-  );
-  const categoriesByName = new Map(
-    existingCategories.map((category) => [normalizeWorksheetLookupValue(category.name), category]),
-  );
+): Promise<ProductCategory[]> {
   const categories = [...existingCategories];
-  let created = 0;
+  const categoriesByName = new Map<string, ProductCategory[]>();
+  for (const category of categories) {
+    const key = normalizeWorksheetLookupValue(category.name);
+    categoriesByName.set(key, [...(categoriesByName.get(key) ?? []), category]);
+  }
 
-  for (const [index, row] of rows.entries()) {
-    const rowNumber = index + 2;
-    const categoryReference = worksheetCategoryReference(row);
-    const normalizedName = normalizeWorksheetLookupValue(categoryReference.name);
-    const matchingCategory =
-      (categoryReference.code && categoriesByCode.get(categoryReference.code)) ||
-      (normalizedName && categoriesByName.get(normalizedName));
-
-    if (matchingCategory) {
-      continue;
+  for (const { row, rowNumber } of rows) {
+    const categoryName = worksheetText(row, 'Category Name', 'Category');
+    if (!categoryName) {
+      throw new Error(`Row ${rowNumber}: Category Name is required.`);
     }
 
-    if (!categoryReference.code || !categoryReference.name.trim()) {
-      throw new Error(
-        `Row ${rowNumber}: Category Code and Category Name are required to create a missing category.`,
-      );
+    const normalizedName = normalizeWorksheetLookupValue(categoryName);
+    const matchingCategories = categoriesByName.get(normalizedName) ?? [];
+    const activeCategories = matchingCategories.filter((category) => category.status === 'ACTIVE');
+    if (activeCategories.length > 1) {
+      throw new Error(`Row ${rowNumber}: Category "${categoryName}" matches multiple active categories.`);
+    }
+    if (activeCategories.length === 1) {
+      continue;
+    }
+    if (matchingCategories.length) {
+      throw new Error(`Row ${rowNumber}: Category "${categoryName}" is inactive. Reactivate it before importing.`);
     }
 
     const category = await createProductCategory({
-      name: categoryReference.name.trim(),
-      code: categoryReference.code,
+      name: categoryName.trim(),
       status: 'ACTIVE',
     });
     categories.push(category);
-    categoriesByCode.set(category.code.toUpperCase(), category);
-    categoriesByName.set(normalizeWorksheetLookupValue(category.name), category);
-    created += 1;
+    categoriesByName.set(normalizedName, [category]);
   }
 
-  return { categories, created };
+  return categories;
 }
 
 function stockIntakeRequestFromWorksheetRow(
@@ -22451,16 +22438,18 @@ function findWorksheetCategory(
   categories: ProductCategory[],
   rowNumber: number,
 ) {
-  const { code: categoryCode, name: categoryName } = worksheetCategoryReference(row);
+  const categoryName = worksheetText(row, 'Category Name', 'Category');
   const normalizedCategoryName = normalizeWorksheetLookupValue(categoryName);
-  const byCode = categoryCode ? categories.find((item) => item.code.toUpperCase() === categoryCode) : undefined;
-  const byName = normalizedCategoryName ? categories.find((item) => normalizeWorksheetLookupValue(item.name) === normalizedCategoryName) : undefined;
-  if (categoryCode && categoryName && (!byCode || !byName || byCode.id !== byName.id)) {
-    throw new Error(`Row ${rowNumber}: Category Code and Category Name must refer to the same category.`);
+  const matches = categories.filter(
+    (item) => normalizeWorksheetLookupValue(item.name) === normalizedCategoryName,
+  );
+  const activeMatches = matches.filter((item) => item.status === 'ACTIVE');
+  if (activeMatches.length > 1) {
+    throw new Error(`Row ${rowNumber}: Category "${categoryName}" matches multiple active categories.`);
   }
-  const category = byCode ?? byName;
+  const category = activeMatches[0];
   if (!category || category.status !== 'ACTIVE') {
-    throw new Error(`Row ${rowNumber}: Category must match an active category.`);
+    throw new Error(`Row ${rowNumber}: Category Name must match an active category.`);
   }
 
   return category;
@@ -22543,8 +22532,8 @@ function downloadProductCatalogWorkbook(
   const categoryById = new Map(categories.map((category) => [category.id, category]));
   const rows = products.map((product) => {
     const category = categoryById.get(product.categoryId);
-    return [product.name, product.sku, product.barcode ?? '', category?.code ?? '',
-      product.categoryName, product.supplierName ?? '', product.department ?? '',
+    return [product.name, product.sku, product.barcode ?? '',
+      category?.name ?? product.categoryName, product.supplierName ?? '', product.department ?? '',
       product.description ?? '', exportableProductImageUrl(product.imageUrl), product.unitPrice,
       product.costPrice ?? '', product.vatCategory ?? organization.defaultProductVatCategory,
       product.sizes.join(', '), product.colors.join(', '), product.status];

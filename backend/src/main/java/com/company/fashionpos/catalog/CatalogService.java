@@ -8,6 +8,7 @@ import com.company.fashionpos.shared.security.AuthenticatedUser;
 import com.company.fashionpos.shared.audit.AuditEventService;
 import jakarta.persistence.EntityNotFoundException;
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -51,7 +52,11 @@ public class CatalogService {
   @Transactional
   public ProductCategoryResponse createCategory(
       AuthenticatedUser user, ProductCategoryRequest request) {
-    String code = normalizeCode(request.code());
+    String requestedCode = normalizeOptional(request.code());
+    String code =
+        requestedCode == null
+            ? generateCategoryCode(user.organizationId(), request.name())
+            : normalizeCode(requestedCode);
     if (productCategoryRepository.existsByCodeWithinOrganization(user.organizationId(), code)) {
       throw new IllegalArgumentException("Category code is already used");
     }
@@ -75,7 +80,8 @@ public class CatalogService {
             .findWithinOrganization(categoryId, user.organizationId())
             .orElseThrow(() -> new EntityNotFoundException("Category not found"));
 
-    String code = normalizeCode(request.code());
+    String requestedCode = normalizeOptional(request.code());
+    String code = requestedCode == null ? category.getCode() : normalizeCode(requestedCode);
     if (productCategoryRepository.existsByCodeWithinOrganizationExcludingCategory(
         user.organizationId(), code, categoryId)) {
       throw new IllegalArgumentException("Category code is already used");
@@ -457,6 +463,30 @@ public class CatalogService {
 
   private static String normalizeCode(String value) {
     return value.trim().toUpperCase(Locale.ROOT);
+  }
+
+  private String generateCategoryCode(UUID organizationId, String name) {
+    String normalized =
+        Normalizer.normalize(name, Normalizer.Form.NFKD).replaceAll("\\p{M}+", "");
+    String base =
+        normalized
+            .toUpperCase(Locale.ROOT)
+            .replaceAll("[^A-Z0-9_-]+", "-")
+            .replaceAll("^[-_]+|[-_]+$", "");
+    if (base.isBlank()) {
+      base = "CATEGORY";
+    }
+
+    for (int suffix = 1; ; suffix++) {
+      String suffixText = suffix == 1 ? "" : "-" + suffix;
+      int prefixLength = 40 - suffixText.length();
+      String prefix =
+          base.substring(0, Math.min(base.length(), prefixLength)).replaceAll("[-_]+$", "");
+      String code = (prefix.isEmpty() ? "CATEGORY" : prefix) + suffixText;
+      if (!productCategoryRepository.existsByCodeWithinOrganization(organizationId, code)) {
+        return code;
+      }
+    }
   }
 
   private static String normalizeSku(String value) {

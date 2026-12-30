@@ -196,7 +196,7 @@ export type ProductCategory = {
 
 export type ProductCategoryRequest = {
   name: string;
-  code: string;
+  code?: string;
   status: ProductCategory['status'];
 };
 

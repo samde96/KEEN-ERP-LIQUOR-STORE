@@ -408,6 +408,22 @@ function api(
         }),
       );
     }
+    if (path === '/api/v1/catalog/categories' && init?.method === 'POST') {
+      const request = JSON.parse(String(init.body)) as { name: string; status: string };
+      const category = {
+        id: 'generated-category',
+        name: request.name,
+        code: request.name.toUpperCase().replace(/[^A-Z0-9_-]+/g, '-'),
+        status: request.status,
+      };
+      records[path] = [...(records[path] as unknown[]), category];
+      return Promise.resolve(
+        new Response(JSON.stringify(category), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    }
     return path in records
       ? Promise.resolve(
           new Response(JSON.stringify(records[path]), {
@@ -499,6 +515,22 @@ describe('KEEN application platform', () => {
     expect(screen.getByRole('dialog', { name: 'Device sync' })).toBeInTheDocument();
   });
 
+  it('creates categories without asking for a category code', async () => {
+    const user = userEvent.setup();
+    const fetch = api();
+    open('/product-categories');
+    await user.click(await screen.findByRole('button', { name: 'New Category' }));
+    const dialog = screen.getByRole('dialog', { name: 'New Category' });
+    expect(within(dialog).queryByLabelText('Category Code')).not.toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('Category Name'), 'Beer');
+    await user.click(within(dialog).getByRole('button', { name: 'Add Category' }));
+    await screen.findByText('Beer category saved.');
+    const request = fetch.mock.calls.find(
+      ([url, init]) => String(url).endsWith('/api/v1/catalog/categories') && init?.method === 'POST',
+    );
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual({ name: 'Beer', status: 'ACTIVE' });
+  });
+
   it('previews and imports catalog rows with existing category and supplier', async () => {
     const user = userEvent.setup();
     const fetch = api(testUser, testBranches, testOrganization, false, { '/api/v1/catalog/products/import': { imported: 1 } });
@@ -507,8 +539,8 @@ describe('KEEN application platform', () => {
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/api/v1/suppliers'))).toBe(true));
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
-      ['Product Name', 'SKU', 'Category Code', 'Supplier Name', 'Selling Price', 'Buying Price'],
-      ['Gin', 'GIN-001', 'SHIRTS', 'Keen Supplier', 100, 60],
+      ['Product Name', 'SKU', 'Category Code', 'Category Name', 'Supplier Name', 'Selling Price', 'Buying Price'],
+      ['Gin', 'GIN-001', 'NOT-THE-CATEGORY-CODE', 'Shirts', 'Keen Supplier', 100, 60],
     ]), 'Products');
     const bytes = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
     const file = new File([bytes], 'products.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -523,13 +555,44 @@ describe('KEEN application platform', () => {
     expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({ rows: [{ rowNumber: 2, product: { name: 'Gin', sku: 'GIN-001', categoryId: testProductCategories[0].id, supplierId: testSuppliers[0].id, unitPrice: 100, costPrice: 60 } }] });
   });
 
+  it('creates a missing category from its name when importing products', async () => {
+    const user = userEvent.setup();
+    const fetch = api(testUser, testBranches, testOrganization, false, {
+      '/api/v1/catalog/products/import': { imported: 1 },
+    });
+    open('/product-catalog');
+    const upload = await screen.findByLabelText('Import catalog Excel');
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/api/v1/suppliers'))).toBe(true));
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+      ['Product Name', 'SKU', 'Category Name', 'Supplier Name', 'Selling Price', 'Buying Price'],
+      ['Lager', 'LAGER-001', 'Beer', 'Keen Supplier', 250, 180],
+    ]), 'Products');
+    const bytes = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+    const file = new File([bytes], 'products.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    Object.defineProperty(file, 'arrayBuffer', { value: async () => bytes });
+    await user.upload(upload, file);
+    const dialog = await screen.findByRole('dialog', { name: 'Import products' });
+    expect(await within(dialog).findByText('1 product ready to import.')).toBeInTheDocument();
+    const categoryRequest = fetch.mock.calls.find(
+      ([url, init]) => String(url).endsWith('/api/v1/catalog/categories') && init?.method === 'POST',
+    );
+    expect(JSON.parse(String(categoryRequest?.[1]?.body))).toEqual({ name: 'Beer', status: 'ACTIVE' });
+    await user.click(within(dialog).getByRole('button', { name: 'Import products' }));
+    await screen.findByText('Imported 1 product into the catalog.');
+    const importRequest = fetch.mock.calls.find(([url]) => String(url).endsWith('/api/v1/catalog/products/import'));
+    expect(JSON.parse(String(importRequest?.[1]?.body))).toMatchObject({
+      rows: [{ rowNumber: 2, product: { categoryId: 'generated-category', supplierId: testSuppliers[0].id } }],
+    });
+  });
+
   it('rejects a catalog worksheet with an unknown supplier before sending it', async () => {
     const user = userEvent.setup();
     const fetch = api();
     open('/product-catalog');
     const upload = await screen.findByLabelText('Import catalog Excel');
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/api/v1/suppliers'))).toBe(true));
-    const content = 'Product Name,SKU,Category Code,Supplier Name,Selling Price,Buying Price\nGin,GIN-001,SHIRTS,Unknown,100,60\n';
+    const content = 'Product Name,SKU,Category Name,Supplier Name,Selling Price,Buying Price\nGin,GIN-001,Shirts,Unknown,100,60\n';
     const file = new File([content], 'products.csv', { type: 'text/csv' });
     Object.defineProperty(file, 'arrayBuffer', { value: async () => new TextEncoder().encode(content).buffer });
     await user.upload(upload, file);

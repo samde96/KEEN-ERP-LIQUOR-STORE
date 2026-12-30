@@ -345,6 +345,22 @@ class BackOfficeWorkflowIT {
   }
 
   @Test
+  void generatesUniqueCategoryCodesWhenCodeIsOmitted() throws Exception {
+    String categoryName = "Auto Category " + System.nanoTime();
+    String expectedCode = categoryName.toUpperCase().replace(' ', '-');
+    String request = """
+            {"name":"%s","status":"ACTIVE"}
+            """
+        .formatted(categoryName);
+
+    JsonNode first = postJson("/api/v1/catalog/categories", request, 201);
+    JsonNode second = postJson("/api/v1/catalog/categories", request, 201);
+
+    assertThat(first.get("code").asText()).isEqualTo(expectedCode);
+    assertThat(second.get("code").asText()).isEqualTo(expectedCode + "-2");
+  }
+
+  @Test
   void assignsRolePermissionsAndReturnsUserEffectivePermissions() throws Exception {
     JsonNode permissions = getJson("/api/v1/permissions");
     String posSellPermissionId = permissionIdFor(permissions, "pos:sell");
