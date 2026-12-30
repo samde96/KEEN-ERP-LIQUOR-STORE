@@ -846,7 +846,7 @@ export function updateProductCategory(categoryId: string, category: ProductCateg
   });
 }
 
-export function deactivateProductCategory(categoryId: string) {
+export function deleteProductCategory(categoryId: string) {
   return requestJson<void>(`/api/v1/catalog/categories/${categoryId}`, {
     method: 'DELETE',
   });

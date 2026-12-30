@@ -48,6 +48,16 @@ public interface ProductRepository extends JpaRepository<ProductItem, UUID> {
 
   @Query(
       """
+            select count(product) > 0
+            from ProductItem product
+            where product.organization.id = :organizationId
+              and product.category.id = :categoryId
+            """)
+  boolean existsByCategoryWithinOrganization(
+      @Param("organizationId") UUID organizationId, @Param("categoryId") UUID categoryId);
+
+  @Query(
+      """
             select count(product)
             from ProductItem product
             where product.organization.id = :organizationId

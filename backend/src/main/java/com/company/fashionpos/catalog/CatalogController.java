@@ -52,8 +52,8 @@ public class CatalogController {
 
   @DeleteMapping("/categories/{categoryId}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void deactivateCategory(@PathVariable UUID categoryId, Principal principal) {
-    catalogService.deactivateCategory(authenticatedUserService.current(principal), categoryId);
+  public void deleteCategory(@PathVariable UUID categoryId, Principal principal) {
+    catalogService.deleteCategory(authenticatedUserService.current(principal), categoryId);
   }
 
   @GetMapping("/products")

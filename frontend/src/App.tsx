@@ -132,9 +132,9 @@ import {
   createUser,
   deactivateAccountingAccount,
   archiveProduct,
+  deleteProductCategory,
   updateProductPrices,
   deactivateProduct,
-  deactivateProductCategory,
   deactivateSupplier,
   deleteCustomer,
   deleteRole,
@@ -14955,6 +14955,8 @@ function ProductsPage({
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
   const [pendingCatalogAction, setPendingCatalogAction] = useState<{ kind: 'delete' | 'deactivate'; product: Product } | null>(null);
+  const [pendingCategoryDelete, setPendingCategoryDelete] = useState<ProductCategory | null>(null);
+  const [categoryDeleteBusy, setCategoryDeleteBusy] = useState(false);
   const [isProductDialogOpen, setIsProductDialogOpen] = useState(false);
   const [isPhotoProcessing, setIsPhotoProcessing] = useState(false);
   const [isCategoryDialogOpen, setIsCategoryDialogOpen] = useState(false);
@@ -15247,21 +15249,32 @@ function ProductsPage({
     setError('');
     setMessage('');
     try {
-      if (category.status === 'ACTIVE') {
-        await deactivateProductCategory(category.id);
-        await queryClient.invalidateQueries({ queryKey: ['product-categories'] });
-        setMessage(`${category.name} category deactivated.`);
-        return;
-      }
       await updateProductCategory(category.id, {
         name: category.name,
         code: category.code,
-        status: 'ACTIVE',
+        status: category.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
       });
       await queryClient.invalidateQueries({ queryKey: ['product-categories'] });
-      setMessage(`${category.name} category reactivated.`);
+      setMessage(`${category.name} category ${category.status === 'ACTIVE' ? 'deactivated' : 'reactivated'}.`);
     } catch (caughtError) {
       setError(caughtError instanceof Error ? caughtError.message : 'Unable to update category');
+    }
+  }
+
+  async function confirmCategoryDelete() {
+    if (!pendingCategoryDelete || categoryDeleteBusy) return;
+    setCategoryDeleteBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await deleteProductCategory(pendingCategoryDelete.id);
+      await queryClient.invalidateQueries({ queryKey: ['product-categories'] });
+      setMessage(`${pendingCategoryDelete.name} category deleted.`);
+      setPendingCategoryDelete(null);
+    } catch (caughtError) {
+      setError(caughtError instanceof Error ? caughtError.message : 'Unable to delete category');
+    } finally {
+      setCategoryDeleteBusy(false);
     }
   }
 
@@ -15376,6 +15389,43 @@ function ProductsPage({
             <div className="form-actions">
               <button className="primary-action" type="button" onClick={confirmCatalogAction}>OK</button>
               <button className="secondary-action" type="button" autoFocus onClick={() => setPendingCatalogAction(null)}>Cancel</button>
+            </div>
+          </section>
+        </DialogBackdrop>
+      )}
+      {pendingCategoryDelete && (
+        <DialogBackdrop className="dialog-backdrop catalog-confirm-backdrop">
+          <section
+            className="catalog-confirm-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Delete category"
+            aria-describedby="category-delete-description"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !categoryDeleteBusy) setPendingCategoryDelete(null);
+            }}
+          >
+            <p id="category-delete-description">
+              Delete {pendingCategoryDelete.name}? This is permanent. Categories with assigned products cannot be deleted; deactivate those instead.
+            </p>
+            {error && <p className="message-banner error" role="alert">{error}</p>}
+            <div className="form-actions">
+              <button
+                className="primary-action"
+                type="button"
+                disabled={categoryDeleteBusy}
+                onClick={() => void confirmCategoryDelete()}
+              >
+                {categoryDeleteBusy ? 'Deleting...' : 'Delete category'}
+              </button>
+              <button
+                className="secondary-action"
+                type="button"
+                disabled={categoryDeleteBusy}
+                onClick={() => setPendingCategoryDelete(null)}
+              >
+                Cancel
+              </button>
             </div>
           </section>
         </DialogBackdrop>
@@ -15782,6 +15832,19 @@ function ProductsPage({
                         >
                           {category.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
                         </button>
+                        {canManageCatalog && (
+                          <button
+                            className="text-button danger-text"
+                            type="button"
+                            aria-label={`Delete category ${category.name}`}
+                            onClick={() => {
+                              setError('');
+                              setPendingCategoryDelete(category);
+                            }}
+                          >
+                            Delete
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

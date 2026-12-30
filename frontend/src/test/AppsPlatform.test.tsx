@@ -424,6 +424,13 @@ function api(
         }),
       );
     }
+    if (path.startsWith('/api/v1/catalog/categories/') && init?.method === 'DELETE') {
+      const categoryId = path.split('/').at(-1);
+      records['/api/v1/catalog/categories'] = (
+        records['/api/v1/catalog/categories'] as Array<{ id: string }>
+      ).filter((category) => category.id !== categoryId);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
     return path in records
       ? Promise.resolve(
           new Response(JSON.stringify(records[path]), {
@@ -529,6 +536,22 @@ describe('KEEN application platform', () => {
       ([url, init]) => String(url).endsWith('/api/v1/catalog/categories') && init?.method === 'POST',
     );
     expect(JSON.parse(String(request?.[1]?.body))).toEqual({ name: 'Beer', status: 'ACTIVE' });
+  });
+
+  it('deletes a category after explicit confirmation', async () => {
+    const user = userEvent.setup();
+    const fetch = api();
+    open('/product-categories');
+    await user.click(await screen.findByRole('button', { name: 'Delete category Shirts' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete category' });
+    expect(dialog).toHaveTextContent('This is permanent.');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete category' }));
+    await screen.findByText('Shirts category deleted.');
+    const request = fetch.mock.calls.find(
+      ([url, init]) => String(url).endsWith(`/api/v1/catalog/categories/${testProductCategories[0].id}`) &&
+        init?.method === 'DELETE',
+    );
+    expect(request).toBeDefined();
   });
 
   it('previews and imports catalog rows with existing category and supplier', async () => {

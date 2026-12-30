@@ -361,6 +361,48 @@ class BackOfficeWorkflowIT {
   }
 
   @Test
+  void deletesUnusedCategoriesAndProtectsCategoriesAssignedToProducts() throws Exception {
+    String suffix = Long.toUnsignedString(System.nanoTime());
+    JsonNode unusedCategory = createCategory("Unused " + suffix, "UNUSED" + suffix);
+    mockMvc
+        .perform(
+            withSessionAndCsrf(
+                delete("/api/v1/catalog/categories/" + unusedCategory.get("id").asText()),
+                session,
+                csrf))
+        .andExpect(status().isNoContent());
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "select count(*) from product_categories where id=?",
+                Integer.class,
+                java.util.UUID.fromString(unusedCategory.get("id").asText())))
+        .isZero();
+
+    JsonNode usedCategory = createCategory("Used " + suffix, "USED" + suffix);
+    postJson(
+        "/api/v1/catalog/products",
+        """
+        {
+          "name": "Product for category %s",
+          "sku": "CAT-%s",
+          "categoryId": "%s",
+          "unitPrice": 100,
+          "costPrice": 60,
+          "status": "ACTIVE"
+        }
+        """
+            .formatted(suffix, suffix, usedCategory.get("id").asText()),
+        201);
+    mockMvc
+        .perform(
+            withSessionAndCsrf(
+                delete("/api/v1/catalog/categories/" + usedCategory.get("id").asText()),
+                session,
+                csrf))
+        .andExpect(status().isConflict());
+  }
+
+  @Test
   void assignsRolePermissionsAndReturnsUserEffectivePermissions() throws Exception {
     JsonNode permissions = getJson("/api/v1/permissions");
     String posSellPermissionId = permissionIdFor(permissions, "pos:sell");

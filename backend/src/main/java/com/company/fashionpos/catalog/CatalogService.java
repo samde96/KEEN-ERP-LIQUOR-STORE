@@ -15,9 +15,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class CatalogService {
@@ -92,12 +94,17 @@ public class CatalogService {
   }
 
   @Transactional
-  public void deactivateCategory(AuthenticatedUser user, UUID categoryId) {
+  public void deleteCategory(AuthenticatedUser user, UUID categoryId) {
     ProductCategory category =
         productCategoryRepository
             .findWithinOrganization(categoryId, user.organizationId())
             .orElseThrow(() -> new EntityNotFoundException("Category not found"));
-    category.deactivate();
+    if (productRepository.existsByCategoryWithinOrganization(categoryId, user.organizationId())) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT,
+          "This category has products assigned to it. Deactivate it instead of deleting it.");
+    }
+    productCategoryRepository.delete(category);
   }
 
   @Transactional(readOnly = true)
