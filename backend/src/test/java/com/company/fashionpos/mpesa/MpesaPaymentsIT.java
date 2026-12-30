@@ -51,7 +51,7 @@ import org.springframework.web.server.ResponseStatusException;
       "app.mpesa.callback-secret=test-callback-secret-at-least-32-characters",
       "app.mpesa.encryption-key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
       "app.mpesa.callback-allowed-ips=196.201.214.200",
-      "app.mpesa.trusted-proxies=10.0.0.0/8"
+      "app.mpesa.trusted-proxies=10.0.0.0/8,127.0.0.1/32,::1/128"
     })
 @AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(named = "FASHIONPOS_TEST_DB_URL", matches = ".+")
@@ -193,7 +193,7 @@ class MpesaPaymentsIT {
   }
 
   void dispatch() {
-    new MpesaWorker(properties, ledger, daraja).dispatch();
+    new MpesaWorker(properties, ledger, daraja, new MpesaEvents()).dispatch();
   }
 
   String receipt() {
@@ -298,8 +298,10 @@ class MpesaPaymentsIT {
     var tx = start();
     dispatch();
     verify(daraja, times(1)).push(any());
-    confirm(tx);
-    confirm(tx);
+    var replayedCallback = callback(0, 100);
+    var payloadHash = MpesaCrypto.sha256(replayedCallback.toString());
+    ledger.callback(tx.id(), replayedCallback, payloadHash);
+    ledger.callback(tx.id(), replayedCallback, payloadHash);
     assertThat(
             jdbc.queryForObject(
                 "select count(*) from mpesa_callback_events where transaction_id=?",
@@ -429,10 +431,14 @@ class MpesaPaymentsIT {
         .andExpect(status().isForbidden());
     http.perform(webhook(tx, "196.201.214.200", null, "incorrect-secret"))
         .andExpect(status().isForbidden());
+    http.perform(webhook(tx, "127.0.0.1", "196.201.214.200,8.8.8.8", crypto.callbackToken(tx.id())))
+        .andExpect(status().isForbidden());
     assertThat(ledger.get(operator, tx.id()).status()).isEqualTo("PENDING");
     http.perform(webhook(tx, "10.0.0.4", "196.201.214.200", crypto.callbackToken(tx.id())))
         .andExpect(status().isOk());
     assertThat(ledger.get(operator, tx.id()).status()).isEqualTo("SUCCEEDED");
+    http.perform(webhook(tx, "127.0.0.1", "196.201.214.200", crypto.callbackToken(tx.id())))
+        .andExpect(status().isOk());
   }
 
   @Test

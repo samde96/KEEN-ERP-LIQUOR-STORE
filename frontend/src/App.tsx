@@ -59,6 +59,7 @@ import DailySalesReportsPanel from './components/DailySalesReportsPanel';
 import CashierShiftsPage from './components/CashierShiftsPage';
 import JournalHelp from './components/JournalHelp';
 import MpesaPaymentPanel from './components/MpesaPaymentPanel';
+import TillPaymentPanel from './components/TillPaymentPanel';
 import LocationsPage from './components/LocationsPage';
 import HotelReports from './hotel/HotelReports';
 import { getHotelSalesHistory } from './hotel/api';
@@ -82,7 +83,7 @@ import type { StockReceiptProduct } from './components/StockReceiptProducts';
 import useOffline from './hooks/useOffline';
 import { offlineOwnerKey } from './services/offline';
 import { readPosDraft, savePosDraft } from './services/posDrafts';
-import { clearMpesaRecovery, getMpesaConfig, readMpesaRecovery } from './services/mpesa';
+import { clearMpesaRecovery, getMpesaConfig, getTillConfig, readMpesaRecovery, saveMpesaRecovery } from './services/mpesa';
 import useStockEntry from './hooks/useStockEntry';
 import { StockNavigationProvider, useStockNavigationGuard } from './hooks/StockNavigationGuard';
 import SaleReversalActions from './components/SaleReversalActions';
@@ -104,6 +105,7 @@ import {
 import './styles/crm.css';
 import './styles/dashboard.css';
 import './styles/operations.css';
+import './styles/settings.css';
 import './styles/catalog.css';
 import './styles/platform.css';
 import './styles/home-hero.css';
@@ -124,6 +126,8 @@ import {
   createProductCategory,
   createRole,
   createSale,
+  createVerifiedTillSale,
+  ApiError,
   createSupplier,
   createUser,
   deactivateAccountingAccount,
@@ -187,7 +191,7 @@ import {
   updateSupplier,
   updateUser,
   voidAccountingJournal,
-  voidExpense,
+  deleteExpense,
   clearCustomerData,
 } from './services/api';
 import keenLogoImageUrl from './assets/keen-erp-mark.svg';
@@ -1088,11 +1092,13 @@ function PosWorkspace({
       payload,
       idempotencyKey,
       manualMpesa,
+      verifiedTill,
     }: {
       payload: SaleRequest;
       idempotencyKey: string;
       manualMpesa?: boolean;
-    }) => createSale(payload, idempotencyKey, manualMpesa),
+      verifiedTill?: boolean;
+    }) => verifiedTill ? createVerifiedTillSale(payload, idempotencyKey) : createSale(payload, idempotencyKey, manualMpesa),
     onSuccess: async (sale) => {
       clearMpesaRecovery(mpesaStorageKey);
       setMpesaLocked(false);
@@ -1286,7 +1292,7 @@ function PosWorkspace({
     setPaymentOpen(true);
   }
 
-  async function completeSale(payments: SalePaymentRequest[], manualMpesa = false) {
+  async function completeSale(payments: SalePaymentRequest[], manualMpesa = false, verifiedTill = false) {
     setSaleMessage('');
     setSaleError('');
     if (!registerBranch) {
@@ -1299,22 +1305,29 @@ function PosWorkspace({
       return;
     }
 
-    try {
-      await completeSaleMutation.mutateAsync({
-        idempotencyKey: checkoutIdempotencyKey,
-        manualMpesa,
-        payload: {
+    const existingRecovery = readMpesaRecovery(mpesaStorageKey);
+    const payload: SaleRequest = existingRecovery?.flow === 'till' && existingRecovery.key === checkoutIdempotencyKey
+      ? existingRecovery.sale
+      : {
           branchId: registerBranch.id,
           customerName: customer === 'Walk-in Customer' ? '' : customer,
           discountAmount: discount,
           payments,
-          lines: cartProducts.map((line) => ({
-            productId: line.id,
-            quantity: line.quantity,
-          })),
-        },
+          lines: cartProducts.map((line) => ({ productId: line.id, quantity: line.quantity })),
+        };
+    try {
+      if (verifiedTill) {
+        saveMpesaRecovery(mpesaStorageKey, { key: checkoutIdempotencyKey, sale: payload, flow: 'till' });
+        setMpesaLocked(true);
+      }
+      await completeSaleMutation.mutateAsync({
+        idempotencyKey: checkoutIdempotencyKey, manualMpesa, verifiedTill, payload,
       });
     } catch (caughtError) {
+      if (verifiedTill && caughtError instanceof ApiError && caughtError.status >= 400 && caughtError.status < 500) {
+        clearMpesaRecovery(mpesaStorageKey);
+        setMpesaLocked(false);
+      }
       setSaleError(caughtError instanceof Error ? caughtError.message : 'Unable to record sale');
     }
   }
@@ -1789,7 +1802,7 @@ type PaymentDialogProps = {
   error: string;
   isSubmitting: boolean;
   onClose: () => void;
-  onFinalize: (payments: SalePaymentRequest[], manualMpesa?: boolean) => Promise<void> | void;
+  onFinalize: (payments: SalePaymentRequest[], manualMpesa?: boolean, verifiedTill?: boolean) => Promise<void> | void;
 };
 
 function PaymentDialog({
@@ -1809,6 +1822,8 @@ function PaymentDialog({
   const offline = useOffline();
   const [saved] = useState(() => readMpesaRecovery(storageKey));
   const [manualMpesa, setManualMpesa] = useState(() => !offline.connected && !saved);
+  const [tillMode, setTillMode] = useState(() => saved?.flow === 'till');
+  const [tillValid, setTillValid] = useState(false);
   const restoredTenders = saved?.sale.payments?.map((payment) => ({
     id: newSaleIdempotencyKey(),
     method: payment.method,
@@ -1835,14 +1850,15 @@ function PaymentDialog({
   const mpesaConfig = useQuery({
     queryKey: ['mpesa-config'],
     queryFn: getMpesaConfig,
-    enabled: hasMpesa && !manualMpesa && offline.connected,
+    enabled: hasMpesa && !manualMpesa && !tillMode && offline.connected,
     retry: false,
     staleTime: 30_000,
   });
-  const requiresStk = hasMpesa && !manualMpesa && mpesaConfig.data?.enabled === true;
+  const tillConfig = useQuery({ queryKey: ['mpesa-till-config'], queryFn: getTillConfig, enabled: hasMpesa && offline.connected, retry: false, staleTime: 30_000 });
+  const requiresStk = hasMpesa && !manualMpesa && !tillMode && mpesaConfig.data?.enabled === true;
   const mpesaBlocked =
     hasMpesa &&
-    !manualMpesa &&
+    !manualMpesa && !tillMode &&
     ((!offline.connected && !verifiedReceipt) ||
       !mpesaConfig.isSuccess ||
       (requiresStk && !verifiedReceipt));
@@ -1893,7 +1909,7 @@ function PaymentDialog({
     event.preventDefault();
     setLocalError('');
 
-    if (mpesaBlocked) {
+    if (mpesaBlocked || (tillMode && hasMpesa && !tillValid)) {
       setLocalError('Confirm the M-Pesa payment before completing this sale.');
       return;
     }
@@ -1910,7 +1926,7 @@ function PaymentDialog({
       return;
     }
 
-    void onFinalize(paymentResult.payments, hasMpesa && !requiresStk);
+    void onFinalize(paymentResult.payments, hasMpesa && !requiresStk && !tillMode, tillMode && hasMpesa);
   }
 
   function updateSplitPayment(id: string, changes: Partial<PaymentDraft>) {
@@ -1977,7 +1993,18 @@ function PaymentDialog({
         </div>
 
         <fieldset className="payment-tenders" disabled={mpesaLocked || isSubmitting}>
-          {hasMpesa && (
+          {hasMpesa && tillConfig.data?.enabled && (
+            <label className="manual-mpesa-option">
+              <input type="checkbox" checked={tillMode} onChange={(event) => {
+                setTillMode(event.target.checked);
+                setManualMpesa(false);
+                setTillValid(false);
+                setVerifiedReceipt('');
+              }} />
+              Customer paid the printed till number
+            </label>
+          )}
+          {hasMpesa && !tillMode && (
             <label className="manual-mpesa-option">
               <input
                 type="checkbox"
@@ -2075,7 +2102,7 @@ function PaymentDialog({
                 </div>
               ) : null}
 
-              {singlePayment.method && singlePayment.method !== 'CASH' && !(singlePayment.method === 'MPESA' && requiresStk) ? (
+              {singlePayment.method && singlePayment.method !== 'CASH' && !(singlePayment.method === 'MPESA' && (requiresStk || tillMode)) ? (
                 <label className="payment-input-field" htmlFor="single-payment-reference">
                   <span>Reference</span>
                   <input
@@ -2238,6 +2265,20 @@ function PaymentDialog({
           ) : null}
         </fieldset>
 
+        {hasMpesa && tillMode && (
+          <TillPaymentPanel
+            branchId={saleDetails.branchId}
+            amount={paymentMode === 'single' ? amount : Number(splitPayments.find((payment) => payment.method === 'MPESA')?.amount ?? 0)}
+            selected={paymentMode === 'single' ? singlePayment.paymentReference : splitPayments.find((payment) => payment.method === 'MPESA')?.paymentReference ?? ''}
+            locked={mpesaLocked}
+            onValidityChange={setTillValid}
+            onSelect={(receipt) => {
+              setTillValid(false);
+              setSinglePayment((payment) => payment.method === 'MPESA' ? { ...payment, paymentReference: receipt } : payment);
+              setSplitPayments((payments) => payments.map((payment) => payment.method === 'MPESA' ? { ...payment, paymentReference: receipt } : payment));
+            }}
+          />
+        )}
         {requiresStk &&
           (() => {
             const prepared = buildSalePayments(
@@ -2277,10 +2318,10 @@ function PaymentDialog({
               />
             );
           })()}
-        {hasMpesa && !manualMpesa && offline.connected && mpesaConfig.isPending && (
+        {hasMpesa && !manualMpesa && !tillMode && offline.connected && mpesaConfig.isPending && (
           <p role="status">Checking M-Pesa availabilityâ€¦</p>
         )}
-        {hasMpesa && !manualMpesa && (!offline.connected || mpesaConfig.isError) && (
+        {hasMpesa && !manualMpesa && !tillMode && (!offline.connected || mpesaConfig.isError) && (
           <p className="message-banner error" role="alert">
             STK push requires internet. Choose manual M-Pesa to record a payment already received.
           </p>
@@ -2295,7 +2336,7 @@ function PaymentDialog({
         <button
           className="primary-action payment-complete-action"
           type="submit"
-          disabled={isSubmitting || mpesaBlocked}
+          disabled={isSubmitting || mpesaBlocked || (tillMode && hasMpesa && !tillValid)}
         >
           <i className="bi bi-check2-circle" aria-hidden="true" />
           {isSubmitting ? (
@@ -12515,7 +12556,7 @@ function reportOverviewCards(
     {
       detail: `${summary.transactions} receipts`,
       icon: 'bi-cart-check',
-      label: 'Sales amount',
+      label: 'Recorded sales turnover',
       tone: 'blue',
       value: formatMoney(summary.totalSales, organization.currencyCode),
     },
@@ -14445,6 +14486,9 @@ function UsersPage() {
   const users = usersQuery.data ?? [];
   const roles = rolesQuery.data ?? [];
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
+  const [userDialogOpen, setUserDialogOpen] = useState(false);
+  const userDialogRef = useRef<HTMLElement>(null);
+  const userOpenerRef = useRef<HTMLElement | null>(null);
   const [form, setForm] = useState<UserFormState>(defaultUserForm);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -14455,8 +14499,7 @@ function UsersPage() {
       editingUserId ? updateUser(editingUserId, payload) : createUser(payload),
     onSuccess: async (user) => {
       await queryClient.invalidateQueries({ queryKey: ['users'] });
-      setEditingUserId(null);
-      setForm(defaultUserForm());
+      closeUserDialog();
       setMessage(`${user.displayName} saved.`);
     },
   });
@@ -14469,6 +14512,41 @@ function UsersPage() {
     },
   });
 
+  useEffect(() => {
+    if (!userDialogOpen) return;
+    userDialogRef.current?.querySelector<HTMLInputElement>('input')?.focus();
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !saveUserMutation.isPending) {
+        event.preventDefault();
+        closeUserDialog();
+      }
+      if (event.key !== 'Tab') return;
+      const controls = userDialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [tabindex="0"]',
+      );
+      if (!controls?.length) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [userDialogOpen, saveUserMutation.isPending]);
+
+  function closeUserDialog() {
+    setUserDialogOpen(false);
+    setEditingUserId(null);
+    setForm(defaultUserForm());
+    setError('');
+    requestAnimationFrame(() => userOpenerRef.current?.focus());
+  }
+
   function resetForm() {
     setEditingUserId(null);
     setForm(defaultUserForm());
@@ -14477,6 +14555,8 @@ function UsersPage() {
   }
 
   function editUser(user: StaffUser) {
+    userOpenerRef.current = document.activeElement as HTMLElement;
+    setUserDialogOpen(true);
     setEditingUserId(user.id);
     setForm({
       email: user.email,
@@ -14577,20 +14657,112 @@ function UsersPage() {
         title="Users"
         subtitle="Manage sign-in accounts, roles and permissions."
         action={
-          <button className="primary-action compact-action" type="button" onClick={resetForm}>
+          <button className="primary-action compact-action" type="button" onClick={() => {
+            userOpenerRef.current = document.activeElement as HTMLElement;
+            resetForm();
+            setUserDialogOpen(true);
+          }}>
             <i className="bi bi-plus-lg" aria-hidden="true" />
             New User
           </button>
         }
       />
-      <FormMessages error={error} message={message} />
+      <FormMessages error={userDialogOpen ? '' : error} message={message} />
       <div className="management-grid users-management-grid">
-        <section className="panel-card branch-form-panel">
-          <PanelHeader
-            icon={editingUser ? 'bi-pencil-square' : 'bi-person-plus'}
-            title={editingUser ? 'Edit User' : 'Register User'}
-          />
-          <form className="record-form" onSubmit={handleSubmit}>
+
+
+        <section className="panel-card branch-list-panel">
+          <PanelHeader icon="bi-people" title="Registered Users" />
+          {usersQuery.isPending || rolesQuery.isPending ? (
+            <LoadingPanel label="Loading users..." />
+          ) : usersQuery.isError || rolesQuery.isError ? (
+            <EmptyState
+              icon="bi-exclamation-circle"
+              title="Users could not be loaded"
+              detail="Refresh the page or try again when the API is available."
+            />
+          ) : users.length === 0 ? (
+            <EmptyState
+              icon="bi-people"
+              title="No users registered"
+              detail="Users you register will appear here."
+            />
+          ) : (
+            <div className="responsive-table users-table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>User</th>
+                    <th>Status</th>
+                    <th>Roles and permissions</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {users.map((user) => (
+                    <tr key={user.id}>
+                      <td data-label="User">
+                        <span className="table-label">
+                          <i className="bi bi-person" aria-hidden="true" />
+                          <span>
+                            <strong>{user.displayName}</strong>
+                            <small>{user.email}</small>
+                          </span>
+                        </span>
+                      </td>
+                      <td data-label="Status">
+                        <StatusPill
+                          status={user.status === 'ACTIVE' ? 'posted' : 'pending'}
+                          label={user.status === 'ACTIVE' ? 'Active' : 'Disabled'}
+                        />
+                      </td>
+                      <td data-label="Roles and permissions">
+                        <span>{user.roleNames.join(', ') || 'No roles assigned'}</span>
+                        <details className="user-row-permissions">
+                          <summary>View permissions ({user.permissionCodes.length})</summary>
+                          <PermissionCodeList codes={user.permissionCodes} />
+                        </details>
+                      </td>
+                      <td data-label="Actions">
+                        <span className="table-actions">
+                          <button
+                            className="text-button"
+                            type="button"
+                            onClick={() => editUser(user)}
+                          >
+                            <i className="bi bi-pencil" aria-hidden="true" />
+                            Edit
+                          </button>
+                          <button
+                            className={
+                              user.status === 'ACTIVE' ? 'text-button danger-text' : 'text-button'
+                            }
+                            type="button"
+                            disabled={disableUserMutation.isPending}
+                            onClick={() => void handleStatusChange(user)}
+                          >
+                            {user.status === 'ACTIVE' ? 'Disable' : 'Reactivate'}
+                          </button>
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+      {userDialogOpen ? (
+        <DialogBackdrop className="dialog-backdrop user-dialog-backdrop">
+        <section ref={userDialogRef} className="panel-card branch-form-panel user-dialog" role="dialog" aria-modal="true" aria-labelledby="user-dialog-title">
+          <div className="user-dialog-heading">
+            <div><h2 id="user-dialog-title">{editingUser ? 'Edit User' : 'Register User'}</h2>
+              <p>Set up sign-in details and access for this user.</p></div>
+            <button className="text-button user-dialog-close" type="button" aria-label="Close user form" disabled={saveUserMutation.isPending} onClick={closeUserDialog}>?</button>
+          </div>
+          {error ? <p className="message-banner error" role="alert">{error}</p> : null}
+          <form className="record-form user-entry-form" onSubmit={handleSubmit}>
             <label className="field-stack">
               <span>Display Name</span>
               <input
@@ -14671,25 +14843,26 @@ function UsersPage() {
               </p>
             )}
             {form.roleIds.length > 0 ? (
-              <div className="field-stack wide-field">
-                <span>Assigned permissions</span>
+              <details className="user-permissions wide-field">
+                <summary>View assigned permissions</summary>
                 <PermissionCodeList
                   codes={roles
                     .filter((role) => form.roleIds.includes(role.id))
                     .flatMap((role) => role.permissionCodes)}
                 />
-              </div>
+              </details>
             ) : null}
             <div className="form-actions">
-              {editingUser ? (
+              {
                 <button
                   className="secondary-action compact-action"
                   type="button"
-                  onClick={resetForm}
+                  disabled={saveUserMutation.isPending}
+                  onClick={closeUserDialog}
                 >
                   Cancel
                 </button>
-              ) : null}
+              }
               <button
                 className="primary-action compact-action"
                 type="submit"
@@ -14705,88 +14878,8 @@ function UsersPage() {
             </div>
           </form>
         </section>
-
-        <section className="panel-card branch-list-panel">
-          <PanelHeader icon="bi-people" title="Registered Users" />
-          {usersQuery.isPending || rolesQuery.isPending ? (
-            <LoadingPanel label="Loading users..." />
-          ) : usersQuery.isError || rolesQuery.isError ? (
-            <EmptyState
-              icon="bi-exclamation-circle"
-              title="Users could not be loaded"
-              detail="Refresh the page or try again when the API is available."
-            />
-          ) : users.length === 0 ? (
-            <EmptyState
-              icon="bi-people"
-              title="No users registered"
-              detail="Users you register will appear here."
-            />
-          ) : (
-            <div className="responsive-table users-table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>User</th>
-                    <th>Status</th>
-                    <th>Roles and permissions</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((user) => (
-                    <tr key={user.id}>
-                      <td data-label="User">
-                        <span className="table-label">
-                          <i className="bi bi-person" aria-hidden="true" />
-                          <span>
-                            <strong>{user.displayName}</strong>
-                            <small>{user.email}</small>
-                          </span>
-                        </span>
-                      </td>
-                      <td data-label="Status">
-                        <StatusPill
-                          status={user.status === 'ACTIVE' ? 'posted' : 'pending'}
-                          label={user.status === 'ACTIVE' ? 'Active' : 'Disabled'}
-                        />
-                      </td>
-                      <td data-label="Roles and permissions">
-                        <span>{user.roleNames.join(', ') || 'No roles assigned'}</span>
-                        <div>
-                          <PermissionCodeList codes={user.permissionCodes} />
-                        </div>
-                      </td>
-                      <td data-label="Actions">
-                        <span className="table-actions">
-                          <button
-                            className="text-button"
-                            type="button"
-                            onClick={() => editUser(user)}
-                          >
-                            <i className="bi bi-pencil" aria-hidden="true" />
-                            Edit
-                          </button>
-                          <button
-                            className={
-                              user.status === 'ACTIVE' ? 'text-button danger-text' : 'text-button'
-                            }
-                            type="button"
-                            disabled={disableUserMutation.isPending}
-                            onClick={() => void handleStatusChange(user)}
-                          >
-                            {user.status === 'ACTIVE' ? 'Disable' : 'Reactivate'}
-                          </button>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      </div>
+        </DialogBackdrop>
+      ) : null}
     </section>
   );
 }
@@ -17977,6 +18070,7 @@ function CheckboxGroup<TItem extends { id: string }>({
   return (
     <fieldset className="checkbox-group">
       <legend>{label}</legend>
+      <div className="checkbox-group-options">
       {items.length === 0 ? (
         <span>{emptyLabel}</span>
       ) : (
@@ -17991,6 +18085,7 @@ function CheckboxGroup<TItem extends { id: string }>({
           </label>
         ))
       )}
+      </div>
     </fieldset>
   );
 }
@@ -18119,17 +18214,19 @@ function ExpensesPage({
     },
   });
 
-  const voidExpenseMutation = useMutation({
-    mutationFn: voidExpense,
-    onSuccess: async (expense) => {
-      updateExpensesCache(queryClient, expense);
+  const deleteExpenseMutation = useMutation({
+    mutationFn: deleteExpense,
+    onSuccess: async (_result, expenseId) => {
+      queryClient.setQueryData<Expense[]>(['expenses'], (current) =>
+        (current ?? []).filter((expense) => expense.id !== expenseId),
+      );
       await queryClient.invalidateQueries({ queryKey: ['expenses'] });
-      setMessage(`${expense.expenseNumber} voided.`);
+      setMessage('Expense deleted.');
     },
   });
 
   const isBusy =
-    createExpenseMutation.isPending || markPaidMutation.isPending || voidExpenseMutation.isPending;
+    createExpenseMutation.isPending || markPaidMutation.isPending || deleteExpenseMutation.isPending;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -18168,13 +18265,14 @@ function ExpensesPage({
     }
   }
 
-  async function handleVoid(expense: Expense) {
+  async function handleDelete(expense: Expense) {
+    if (!window.confirm(`Delete ?${expense.description}?? This will remove it from expense reports.`)) return;
     setError('');
     setMessage('');
     try {
-      await voidExpenseMutation.mutateAsync(expense.id);
+      await deleteExpenseMutation.mutateAsync(expense.id);
     } catch (caughtError) {
-      setError(caughtError instanceof Error ? caughtError.message : 'Unable to void expense');
+      setError(caughtError instanceof Error ? caughtError.message : 'Unable to delete expense');
     }
   }
 
@@ -18182,7 +18280,7 @@ function ExpensesPage({
     <section className="branch-workspace expenses-workspace">
       <PageHeader
         title="Expenses"
-        subtitle="Record shop expenses and monitor operating spend."
+        subtitle="Keep track of the everyday costs of running your liquor store."
         action={
           <button
             className="secondary-action compact-action"
@@ -18202,7 +18300,7 @@ function ExpensesPage({
       <div className="branch-summary-row">
         <SummaryMetric
           icon="bi-wallet2"
-          label="Open Spend"
+          label="Total expenses"
           value={formatMoney(totalExpenses, organization.currencyCode)}
           tone="orange"
         />
@@ -18231,7 +18329,20 @@ function ExpensesPage({
       <div className="management-grid expenses-management-grid">
         <section className="panel-card branch-form-panel">
           <PanelHeader icon="bi-wallet2" title="Record Expense" tone="orange" />
-          <form className="record-form" onSubmit={handleSubmit}>
+          <form className="record-form expense-entry-form" onSubmit={handleSubmit}>
+            <label className="field-stack wide-field">
+              <span>Description</span>
+              <input
+                placeholder="e.g. Electricity bill or delivery fare"
+                required
+                maxLength={180}
+                value={form.description}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, description: event.target.value }))
+                }
+              />
+            </label>
+
             <label className="field-stack">
               <span>Category</span>
               <select
@@ -18246,29 +18357,6 @@ function ExpensesPage({
                   </option>
                 ))}
               </select>
-            </label>
-
-            <label className="field-stack wide-field">
-              <span>Description</span>
-              <input
-                required
-                maxLength={180}
-                value={form.description}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, description: event.target.value }))
-                }
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>Vendor</span>
-              <input
-                maxLength={160}
-                value={form.vendorName}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, vendorName: event.target.value }))
-                }
-              />
             </label>
 
             <label className="field-stack">
@@ -18320,8 +18408,22 @@ function ExpensesPage({
               </select>
             </label>
 
+            <details className="expense-extra-details">
+              <summary>Additional details <span>Optional</span></summary>
+              <div className="expense-extra-fields">
             <label className="field-stack">
-              <span>Reference</span>
+              <span>Vendor (optional)</span>
+              <input
+                maxLength={160}
+                value={form.vendorName}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, vendorName: event.target.value }))
+                }
+              />
+            </label>
+
+            <label className="field-stack">
+              <span>Payment reference (optional)</span>
               <input
                 maxLength={80}
                 value={form.paymentReference}
@@ -18332,7 +18434,7 @@ function ExpensesPage({
             </label>
 
             <label className="field-stack wide-field">
-              <span>Notes</span>
+              <span>Notes (optional)</span>
               <input
                 maxLength={500}
                 value={form.notes}
@@ -18341,6 +18443,8 @@ function ExpensesPage({
                 }
               />
             </label>
+              </div>
+            </details>
 
             <div className="form-actions">
               <button className="primary-action compact-action" type="submit" disabled={isBusy}>
@@ -18405,10 +18509,7 @@ function ExpensesPage({
                         <i className="bi bi-receipt" aria-hidden="true" />
                         <span>
                           <strong>{expense.description}</strong>
-                          <small>
-                            {expense.expenseNumber}
-                            {expense.vendorName ? ` - ${expense.vendorName}` : ''}
-                          </small>
+                          {expense.vendorName ? <small>{expense.vendorName}</small> : null}
                         </span>
                       </span>
                     </td>
@@ -18450,11 +18551,11 @@ function ExpensesPage({
                             <button
                               className="text-button danger-text"
                               type="button"
-                              disabled={isBusy || expense.status === 'VOID'}
-                              onClick={() => handleVoid(expense)}
+                              disabled={isBusy}
+                              onClick={() => handleDelete(expense)}
                             >
-                              <i className="bi bi-x-circle" aria-hidden="true" />
-                              Void
+                              <i className="bi bi-trash" aria-hidden="true" />
+                              Delete
                             </button>
                           </>
                         ) : (
@@ -18686,9 +18787,9 @@ function BusinessReportsHub({
     .filter((error): error is Error => error instanceof Error)
     .at(0);
   const scopeLabel = 'Shop';
-  const reportTitle = 'Business reports';
+  const reportTitle = 'Liquor store reports';
   const reportSubtitle =
-    'View sales, stock movement, expenses, and financial position for the shop.';
+    'Review liquor store sales, stock movement, expenses, and financial position.';
   const canExport = !isLoading && !loadError;
   const overviewCards = reportOverviewCards(summary, organization);
   const reportSalesTrendRows = useMemo(
@@ -18811,6 +18912,8 @@ function BusinessReportsHub({
           </div>
         }
       />
+
+      <p>Recorded sales turnover totals sale amounts for the selected dates and shop. Reversals are not deducted; reconcile them before using this figure for a turnover tax return. Dates use your device?s local time.</p>
 
       <DailySalesReportsPanel branches={branches} timeZone={organization.timeZone} />
 
@@ -19756,6 +19859,7 @@ function SettingsPage({ organization }: { organization: Organization }) {
     <section className="branch-workspace settings-workspace">
       <PageHeader
         title="Settings"
+        subtitle="Manage your store?s tax defaults, notifications and reminders."
         action={
           <NavLink className="secondary-action compact-action" to="/branches">
             <i className="bi bi-shop" aria-hidden="true" /> Shops &amp; warehouses
@@ -19763,13 +19867,12 @@ function SettingsPage({ organization }: { organization: Organization }) {
         }
       />
 
-      <PosPreferencesPanel />
-
       <FormMessages error={error} message={message} />
 
       <div className="management-grid settings-management-grid">
-        <section className="panel-card branch-form-panel">
+        <section className="panel-card branch-form-panel settings-vat-default">
           <PanelHeader icon="bi-receipt-cutoff" title="VAT Settings" tone="green" />
+          <p className="settings-panel-description">Choose the VAT category selected by default when adding products.</p>
           <form className="record-form" onSubmit={handleSubmit}>
             <label className="field-stack wide-field">
               <span>Default Product VAT Category</span>
@@ -19787,21 +19890,7 @@ function SettingsPage({ organization }: { organization: Organization }) {
               </select>
             </label>
 
-            <div className="vat-option-list wide-field">
-              {vatCategoryOptions.map((option) => (
-                <div
-                  className={`vat-option-row ${
-                    option.category === defaultVatCategory ? 'active' : ''
-                  }`}
-                  key={option.category}
-                >
-                  <span>{option.category}</span>
-                  <div>
-                    <strong>{option.shortLabel}</strong>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <p className="settings-vat-hint">You can select a different category for an individual product.</p>
 
             <div className="form-actions">
               <button
@@ -19816,32 +19905,31 @@ function SettingsPage({ organization }: { organization: Organization }) {
           </form>
         </section>
 
-        <section className="panel-card branch-list-panel">
-          <PanelHeader icon="bi-list-check" title="Product VAT Categories" tone="blue" />
-          <div className="responsive-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Code</th>
-                  <th>Supply Type</th>
-                  <th>VAT Rate</th>
-                </tr>
-              </thead>
-              <tbody>
-                {vatCategoryOptions.map((option) => (
-                  <tr key={option.category}>
-                    <td data-label="Code">{option.category}</td>
-                    <td data-label="Supply Type">{option.label}</td>
-                    <td data-label="VAT Rate">{Math.round(option.rate * 100)}%</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <section className="panel-card branch-list-panel settings-vat-categories" aria-labelledby="settings-vat-categories-title">
+          <div className="settings-section-heading">
+            <div>
+              <h2 id="settings-vat-categories-title">Product VAT Categories</h2>
+              <p>Available categories and their configured rates.</p>
+            </div>
+          </div>
+          <div className="settings-vat-list">
+            {vatCategoryOptions.map((option) => (
+              <div className="settings-vat-category" key={option.category}>
+                <span className="settings-vat-code" aria-label={`Category ${option.category}`}>{option.category}</span>
+                <div className="settings-vat-category-copy">
+                  <strong>{option.category === 'A' ? 'Standard rated' : 'Exempt'}</strong>
+                  <span>{option.description}</span>
+                </div>
+                <span className="settings-vat-rate">{Math.round(option.rate * 100)}%</span>
+              </div>
+            ))}
           </div>
         </section>
 
 
       </div>
+
+      <PosPreferencesPanel />
     </section>
   );
 }
@@ -21872,7 +21960,7 @@ function exportReportsWorkbook(
     ['Currency', organization.currencyCode],
     [],
     ['Metric', 'Value'],
-    ['Sales amount', summary.totalSales.toFixed(2)],
+    ['Recorded sales turnover (reversals not deducted)', summary.totalSales.toFixed(2)],
     ['Gross profit', summary.grossProfit.toFixed(2)],
     ['Cash expenses', summary.expenseTotal.toFixed(2)],
     ['Net position', summary.contribution.toFixed(2)],

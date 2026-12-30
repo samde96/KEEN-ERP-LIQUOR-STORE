@@ -4,6 +4,7 @@ import com.company.fashionpos.branch.Branch;
 import com.company.fashionpos.branch.BranchRepository;
 import com.company.fashionpos.branch.BranchService;
 import com.company.fashionpos.shared.security.AuthenticatedUser;
+import com.company.fashionpos.shared.audit.AuditEventService;
 import com.company.fashionpos.shifts.CashierShiftService;
 import jakarta.persistence.EntityNotFoundException;
 import java.math.BigDecimal;
@@ -13,6 +14,7 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,16 +29,19 @@ public class ExpenseService {
   private final BranchRepository branchRepository;
   private final BranchService branchService;
   private final CashierShiftService cashierShifts;
+  private final AuditEventService audit;
 
   public ExpenseService(
       ExpenseRepository expenseRepository,
       BranchRepository branchRepository,
       BranchService branchService,
-      CashierShiftService cashierShifts) {
+      CashierShiftService cashierShifts,
+      AuditEventService audit) {
     this.expenseRepository = expenseRepository;
     this.branchRepository = branchRepository;
     this.branchService = branchService;
     this.cashierShifts = cashierShifts;
+    this.audit = audit;
   }
 
   @Transactional(readOnly = true)
@@ -84,10 +89,12 @@ public class ExpenseService {
   }
 
   @Transactional
-  public ExpenseResponse voidExpense(AuthenticatedUser user, UUID expenseId) {
+  public void deleteExpense(AuthenticatedUser user, UUID expenseId) {
     Expense expense = requireExpense(user, expenseId);
-    expense.voidExpense();
-    return ExpenseResponse.from(expense);
+    audit.record(user, expense.getBranch().getId(), "EXPENSE_DELETED", "EXPENSE", expenseId,
+        Map.of("expenseNumber", expense.getExpenseNumber(), "description", expense.getDescription(),
+            "category", expense.getCategory(), "amount", expense.getAmount(), "status", expense.getStatus().name()));
+    expenseRepository.delete(expense);
   }
 
   private Expense requireExpense(AuthenticatedUser user, UUID expenseId) {

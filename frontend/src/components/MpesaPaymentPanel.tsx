@@ -6,6 +6,7 @@ import {
   readMpesaRecovery,
   saveMpesaRecovery,
   startMpesaPayment,
+  subscribeMpesaEvents,
   submitMpesaManualReceipt,
   type MpesaPayment,
 } from '../services/mpesa';
@@ -46,6 +47,12 @@ export default function MpesaPaymentPanel({
     refetchIntervalInBackground: false,
   });
   const tx = payment.data;
+  useEffect(() => {
+    if (!tx?.id || ['SUCCEEDED', 'FAILED', 'REVIEW'].includes(tx.status)) return;
+    return subscribeMpesaEvents(`/api/v1/mpesa/transactions/${encodeURIComponent(tx.id)}/events`, () => {
+      void client.invalidateQueries({ queryKey: ['mpesa-payment', storageKey, checkoutKey] });
+    });
+  }, [tx?.id, tx?.status, client, storageKey, checkoutKey]);
   const submit = useMutation({
     mutationFn: async () => {
       if (!sale) throw new Error('Complete the payment amounts before sending the prompt.');
@@ -113,7 +120,9 @@ export default function MpesaPaymentPanel({
               ? 'Payment confirmed'
               : tx.status === 'FAILED'
                 ? 'Payment not completed'
-                : 'Payment in progress'}
+                : tx.status === 'PAID_UNCONFIRMED'
+                  ? 'Payment received, awaiting receipt'
+                  : 'Payment in progress'}
           </strong>
           <span>{tx.message}</span>
           <small>
@@ -155,10 +164,11 @@ export default function MpesaPaymentPanel({
               : 'Send STK Push'}
         </button>
       )}
-      {tx && ['PAID_UNCONFIRMED', 'REVIEW'].includes(tx.status) && (
-        <div className="mpesa-manual-receipt">
-          <strong>Enter M-Pesa transaction code</strong>
-          <p>Match the code and amount with the M-Pesa message and merchant records.</p>
+      {tx && (tx.status === 'PAID_UNCONFIRMED' ||
+        (tx.status === 'REVIEW' && tx.message === 'Payment needs reconciliation. Do not charge again.')) && (
+        <details className="mpesa-manual-receipt">
+          <summary>Confirmation delayed? Enter the transaction code manually</summary>
+          <p>The system is waiting for the automatic receipt. If it does not arrive, verify the code and amount against the M-Pesa message and merchant records.</p>
           <label className="payment-input-field">
             <span>Transaction code</span>
             <input value={receipt} maxLength={40} autoCapitalize="characters" onChange={(event) => setReceipt(event.target.value.toUpperCase())} />
@@ -167,7 +177,7 @@ export default function MpesaPaymentPanel({
           <button type="button" className="secondary-action compact-action" disabled={!confirmed || !/^[A-Z0-9]{8,40}$/.test(receipt.trim()) || manualReceipt.isPending} onClick={() => manualReceipt.mutate()}>
             {manualReceipt.isPending ? 'Saving?' : 'Confirm transaction code'}
           </button>
-        </div>
+        </details>
       )}
       {tx?.status === 'FAILED' && (
         <button className="secondary-action compact-action" type="button" onClick={onRetry}>

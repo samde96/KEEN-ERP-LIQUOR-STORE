@@ -13,11 +13,13 @@ public class MpesaWorker {
   private final MpesaProperties properties;
   private final MpesaLedger ledger;
   private final DarajaClient daraja;
+  private final MpesaEvents events;
 
-  public MpesaWorker(MpesaProperties properties, MpesaLedger ledger, DarajaClient daraja) {
+  public MpesaWorker(MpesaProperties properties, MpesaLedger ledger, DarajaClient daraja, MpesaEvents events) {
     this.properties = properties;
     this.ledger = ledger;
     this.daraja = daraja;
+    this.events = events;
   }
 
   @Scheduled(fixedDelayString = "${app.mpesa.dispatch-delay-ms:250}", scheduler = "mpesaScheduler")
@@ -54,6 +56,7 @@ public class MpesaWorker {
             tx -> {
               try {
                 ledger.queried(tx.id(), daraja.query(tx.checkoutRequestId()));
+                events.notifyPayment(tx.id());
               } catch (RuntimeException uncertain) {
                 /* Keep the durable pending state; querying never resends a push. */
               }

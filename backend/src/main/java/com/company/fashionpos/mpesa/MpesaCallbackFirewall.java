@@ -63,9 +63,9 @@ public class MpesaCallbackFirewall extends OncePerRequestFilter {
 
   @Override
   protected boolean shouldNotFilter(HttpServletRequest request) {
-    return !request
-        .getRequestURI()
-        .startsWith(request.getContextPath() + "/api/v1/mpesa/callback/");
+    String uri = request.getRequestURI();
+    return !uri.startsWith(request.getContextPath() + "/api/v1/mpesa/callback/")
+        && !uri.startsWith(request.getContextPath() + "/api/v1/payment-confirmation/");
   }
 
   @Override
@@ -76,7 +76,13 @@ public class MpesaCallbackFirewall extends OncePerRequestFilter {
       response.setStatus(404);
       return;
     }
-    if (!"POST".equals(request.getMethod()) || !allowed(request)) {
+    if (!"POST".equals(request.getMethod())) {
+      response.setStatus(403);
+      return;
+    }
+    if (!allowed(request)) {
+      org.slf4j.LoggerFactory.getLogger(MpesaCallbackFirewall.class)
+          .warn("M-Pesa callback blocked by source-IP verification; check the provider allowlist and trusted proxy configuration");
       response.setStatus(403);
       return;
     }

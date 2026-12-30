@@ -12987,3 +12987,89 @@ td {
   color: inherit;
   box-shadow: none;
 }
+
+/* A compact expense entry keeps everyday fields together. */
+.expenses-workspace .expense-entry-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.expense-entry-form > .wide-field,
+.expense-entry-form > .expense-extra-details,
+.expense-entry-form > .form-actions {
+  grid-column: 1 / -1;
+}
+
+.expense-extra-details {
+  border: 1px solid #e0e6ed;
+  border-radius: 8px;
+  padding: 0.8rem 1rem;
+}
+
+.expense-extra-details summary {
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.expense-extra-details summary span {
+  margin-left: 0.4rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.expense-extra-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.expense-extra-fields .wide-field {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 600px) {
+  .expenses-workspace .expense-entry-form,
+  .expense-extra-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* User accounts: keep the directory visible and entry compact. */
+.user-dialog-backdrop { z-index: 100; }
+.user-dialog {
+  width: min(100%, 760px);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  padding: 1.25rem;
+}
+.user-dialog-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; margin-bottom: 1rem; }
+.user-dialog-heading h2 { margin: 0; font-size: 1.15rem; }
+.user-dialog-heading p { margin: .3rem 0 0; color: var(--muted); font-size: .82rem; }
+.user-dialog-close { min-width: 36px; min-height: 36px; font-size: 1.6rem; line-height: 1; }
+.user-dialog .user-entry-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .85rem 1rem; }
+.user-entry-form > .checkbox-group,
+.user-entry-form > .wide-field,
+.user-entry-form > p,
+.user-entry-form > .form-actions { grid-column: 1 / -1; }
+.user-entry-form .checkbox-group { display: block; }
+.user-entry-form .checkbox-group-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.user-entry-form .checkbox-group legend { margin-bottom: .45rem; }
+.user-entry-form .checkbox-group label { font-weight: 600; }
+.user-permissions summary, .user-row-permissions summary { color: var(--muted); cursor: pointer; font-size: .78rem; font-weight: 600; }
+.user-permissions .permission-chip-list, .user-row-permissions .permission-chip-list { margin-top: .4rem; }
+.user-entry-form > .form-actions { position: sticky; bottom: -1.25rem; background: var(--white); padding: .8rem 0 .25rem; border-top: 1px solid #e7eaf0; }
+@media (max-width: 600px) {
+  .user-dialog .user-entry-form { grid-template-columns: minmax(0, 1fr); }
+  .user-entry-form .checkbox-group-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.checkbox-group-options { display: grid; gap: .58rem; min-width: 0; }
+.checkbox-group-options > span { color: var(--muted); font-size: .78rem; font-weight: 700; }
+.user-entry-form .checkbox-group-options label { min-width: 0; align-items: flex-start; }
+.user-entry-form .checkbox-group-options input { flex: 0 0 16px; margin-top: .1rem; }
+.user-entry-form .checkbox-group-options label span { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 380px) { .user-entry-form .checkbox-group-options { grid-template-columns: minmax(0, 1fr); } }

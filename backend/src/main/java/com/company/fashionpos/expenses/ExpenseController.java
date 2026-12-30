@@ -46,7 +46,8 @@ public class ExpenseController {
   }
 
   @DeleteMapping("/{expenseId}")
-  public ExpenseResponse voidExpense(@PathVariable UUID expenseId, Principal principal) {
-    return expenseService.voidExpense(authenticatedUserService.current(principal), expenseId);
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void deleteExpense(@PathVariable UUID expenseId, Principal principal) {
+    expenseService.deleteExpense(authenticatedUserService.current(principal), expenseId);
   }
 }

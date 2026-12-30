@@ -40,6 +40,11 @@ function locationApi(initial: Branch[] = [], user: CurrentUser = testUser) {
         locations.push(created);
         return json(created, 201);
       }
+      const target = locations.find((location) => path === `/api/v1/branches/${location.id}/permanent`);
+      if (target && method === 'DELETE') {
+        locations = locations.filter((location) => location.id !== target.id);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
       const existing = locations.find((location) => path === `/api/v1/branches/${location.id}`);
       if (!existing) return json({ detail: 'Location not found' }, 404);
       if (method === 'PUT' && body) {
@@ -95,10 +100,11 @@ describe('Shop and warehouse administration', () => {
     const user = userEvent.setup();
     open('/apps');
     await user.click(await screen.findByRole('link', { name: 'Open Administration' }));
-    const navigation = screen.getByRole('navigation', { name: 'Administration navigation' });
-    await user.click(within(navigation).getByRole('link', { name: 'Shops & warehouses' }));
     await ready();
     expect(screen.getByText('No shops or warehouses yet')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add location' }));
+    expect(screen.getByRole('dialog', { name: 'New location' })).toBeInTheDocument();
     expect(screen.getByLabelText('Timezone')).toHaveValue('Africa/Nairobi');
     await user.selectOptions(screen.getByLabelText('Location type'), 'WAREHOUSE');
     await user.type(screen.getByLabelText('Location name'), 'Main Warehouse');
@@ -106,6 +112,7 @@ describe('Shop and warehouse administration', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Main Warehouse added successfully.',
     );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(row('Main Warehouse')).toHaveTextContent('MAIN-WAREHOUSE');
     expect(screen.getByLabelText('Business branch')).toHaveValue('location-1');
     expect(api.writes).toEqual([
@@ -126,11 +133,25 @@ describe('Shop and warehouse administration', () => {
     expect(row('Main Warehouse')).toBeInTheDocument();
   });
 
+  it('closes the location dialog with Escape and returns focus to Add location', async () => {
+    locationApi(testBranches);
+    const user = userEvent.setup();
+    open();
+    await ready();
+    const add = screen.getByRole('button', { name: 'Add location' });
+    await user.click(add);
+    expect(screen.getByLabelText('Location name')).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(add).toHaveFocus());
+  });
+
   it('creates a hotel and restaurant location type', async () => {
     const api = locationApi();
     const user = userEvent.setup();
     open();
     await ready();
+    await user.click(screen.getByRole('button', { name: 'Add location' }));
     await user.selectOptions(screen.getByLabelText('Location type'), 'HOTEL');
     await user.type(screen.getByLabelText('Location name'), 'Main Restaurant');
     await user.click(screen.getByRole('button', { name: 'Save location' }));
@@ -217,12 +238,40 @@ describe('Shop and warehouse administration', () => {
     expect(api.writes[1].body?.status).toBe('ACTIVE');
   });
 
+  it('confirms permanent deletion and removes the location from the list', async () => {
+    const api = locationApi(testBranches);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const user = userEvent.setup();
+    open();
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Delete Flagship Branch' }));
+    expect(api.writes).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Delete Flagship Branch' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Flagship Branch deleted.');
+    expect(screen.queryByRole('button', { name: 'Delete Flagship Branch' })).not.toBeInTheDocument();
+    expect(api.writes[0]).toMatchObject({ method: 'DELETE', path: `/api/v1/branches/${testBranches[0].id}/permanent` });
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a linked-record deletion error and retains the location', async () => {
+    const api = locationApi(testBranches);
+    api.fail('This location has linked records and cannot be deleted.');
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const user = userEvent.setup();
+    open();
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Delete Flagship Branch' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('linked records');
+    expect(row('Flagship Branch')).toBeInTheDocument();
+  });
+
   it('keeps entered details when the API rejects a save', async () => {
     const api = locationApi();
     api.fail('Location could not be saved');
     const user = userEvent.setup();
     open();
     await ready();
+    await user.click(screen.getByRole('button', { name: 'Add location' }));
     await user.type(screen.getByLabelText('Location name'), 'New Shop');
     await user.click(screen.getByRole('button', { name: 'Save location' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Location could not be saved');
@@ -235,6 +284,7 @@ describe('Shop and warehouse administration', () => {
     const user = userEvent.setup();
     open();
     await ready();
+    await user.click(screen.getByRole('button', { name: 'Add location' }));
     await user.type(screen.getByLabelText('Location name'), 'New Shop');
     await user.clear(screen.getByLabelText('Timezone'));
     await user.type(screen.getByLabelText('Timezone'), 'Invalid/Zone');

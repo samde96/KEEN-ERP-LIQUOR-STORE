@@ -73,6 +73,10 @@ app:
     shortcode: ${MPESA_SHORTCODE:}
     party-b: ${MPESA_PARTY_B:}
     transaction-type: ${MPESA_TRANSACTION_TYPE:CustomerPayBillOnline}
+    c2b-enabled: ${MPESA_C2B_ENABLED:false}
+    c2b-branch-id: ${MPESA_C2B_BRANCH_ID:}
+    c2b-shortcode: ${MPESA_C2B_SHORTCODE:}
+    c2b-callback-token: ${MPESA_C2B_CALLBACK_TOKEN:}
     callback-base-url: ${MPESA_CALLBACK_BASE_URL:}
     callback-secret: ${MPESA_CALLBACK_SECRET_KEY:}
     encryption-key: ${MPESA_ENCRYPTION_KEY:}

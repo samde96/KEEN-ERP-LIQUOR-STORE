@@ -17,6 +17,9 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/mpesa")
 public class MpesaController {
   private final MpesaService service;
+  private final MpesaTillService till;
+  private final MpesaEvents events;
+  private final io.micrometer.core.instrument.MeterRegistry metrics;
   private final MpesaLedger ledger;
   private final MpesaCrypto crypto;
   private final MpesaProperties properties;
@@ -25,12 +28,18 @@ public class MpesaController {
 
   public MpesaController(
       MpesaService service,
+      MpesaTillService till,
+      MpesaEvents events,
+      io.micrometer.core.instrument.MeterRegistry metrics,
       MpesaLedger ledger,
       MpesaCrypto crypto,
       MpesaProperties properties,
       AuthenticatedUserService users,
       ObjectMapper json) {
     this.service = service;
+    this.till = till;
+    this.events = events;
+    this.metrics = metrics;
     this.ledger = ledger;
     this.crypto = crypto;
     this.properties = properties;
@@ -41,6 +50,33 @@ public class MpesaController {
   @GetMapping("/config")
   public Map<String, Boolean> config(Principal principal) {
     return Map.of("enabled", service.enabled(users.current(principal)));
+  }
+
+  @GetMapping("/till/config")
+  public Map<String, Boolean> tillConfig(Principal principal) {
+    return Map.of("enabled", till.available(users.current(principal)));
+  }
+
+  @GetMapping("/till/payments")
+  public List<Map<String, Object>> tillPayments(@RequestParam UUID branchId, @RequestParam(defaultValue = "") String receipt, Principal principal) {
+    return till.list(users.current(principal), branchId, receipt);
+  }
+
+  @GetMapping(value = "/till/events", produces = "text/event-stream")
+  public ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.SseEmitter> tillEvents(@RequestParam UUID branchId, Principal principal) {
+    var user = users.current(principal);
+    till.authorize(user, branchId);
+    return ResponseEntity.ok().header("X-Accel-Buffering", "no")
+        .cacheControl(org.springframework.http.CacheControl.noCache())
+        .body(events.subscribe("till:" + user.organizationId() + ":" + branchId));
+  }
+
+  @GetMapping(value = "/transactions/{id}/events", produces = "text/event-stream")
+  public ResponseEntity<org.springframework.web.servlet.mvc.method.annotation.SseEmitter> paymentEvents(@PathVariable UUID id, Principal principal) {
+    ledger.get(users.current(principal), id);
+    return ResponseEntity.ok().header("X-Accel-Buffering", "no")
+        .cacheControl(org.springframework.http.CacheControl.noCache())
+        .body(events.subscribe("payment:" + id));
   }
 
   @PostMapping("/stkpush")
@@ -85,7 +121,11 @@ public class MpesaController {
     try {
       var payload = json.readTree(body);
       if (payload == null || !payload.isObject()) return ResponseEntity.badRequest().build();
-      ledger.callback(id, payload, MpesaCrypto.sha256(new String(body, StandardCharsets.UTF_8)));
+      long started = System.nanoTime();
+      try { ledger.callback(id, payload, MpesaCrypto.sha256(new String(body, StandardCharsets.UTF_8))); }
+      finally { metrics.timer("mpesa.callback.processing", "flow", "stk").record(System.nanoTime() - started, java.util.concurrent.TimeUnit.NANOSECONDS); }
+      metrics.counter("mpesa.callback.processed", "flow", "stk", "outcome", "accepted").increment();
+      events.notifyPayment(id);
       return ResponseEntity.ok(Map.of("ResultCode", 0, "ResultDesc", "Accepted"));
     } catch (com.fasterxml.jackson.core.JsonProcessingException
         | IllegalArgumentException invalid) {

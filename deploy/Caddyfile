@@ -1,0 +1,10 @@
+creativeaglemedia.co.ke {
+    redir https://www.creativeaglemedia.co.ke{uri} permanent
+}
+
+www.creativeaglemedia.co.ke, api.creativeaglemedia.co.ke {
+    encode zstd gzip
+    reverse_proxy frontend:80 {
+        flush_interval -1
+    }
+}

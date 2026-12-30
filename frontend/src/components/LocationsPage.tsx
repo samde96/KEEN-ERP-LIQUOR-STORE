@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Branch, BranchRequest } from '../data/types';
-import { createBranch, deactivateBranch, getBranches, updateBranch } from '../services/api';
+import { createBranch, deactivateBranch, deleteBranch, getBranches, updateBranch } from '../services/api';
 import '../styles/locations.css';
 
 function emptyLocation(timeZone: string): BranchRequest {
@@ -29,12 +29,22 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
   const query = useQuery({ queryKey: ['branches'], queryFn: getBranches });
   const locations = query.data ?? [];
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const dialogRef = useRef<HTMLElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const [form, setForm] = useState(() => emptyLocation(timeZone));
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<'ALL' | Branch['status']>('ALL');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const nameInput = useRef<HTMLInputElement>(null);
+
+  function closeForm() {
+    setFormOpen(false);
+    resetForm();
+    setError('');
+    requestAnimationFrame(() => openerRef.current?.focus());
+  }
 
   function resetForm() {
     setEditingId(null);
@@ -56,7 +66,7 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
       id ? updateBranch(id, values) : createBranch(values),
     onSuccess: (saved, request) => {
       refreshLocation(saved);
-      resetForm();
+      closeForm();
       setSearch('');
       setStatus('ALL');
       setError('');
@@ -87,7 +97,51 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
     onError: (caughtError) => setError(caughtError.message),
   });
 
-  const busy = save.isPending || changeStatus.isPending;
+  const removeLocation = useMutation({
+    mutationFn: (location: Branch) => deleteBranch(location.id),
+    onSuccess: (_result, location) => {
+      client.setQueryData<Branch[]>(['branches'], (current = []) =>
+        current.filter((item) => item.id !== location.id),
+      );
+      void client.invalidateQueries({ queryKey: ['branches'] });
+      void client.invalidateQueries({ queryKey: ['users'] });
+      if (editingId === location.id) resetForm();
+      setError('');
+      setMessage(`${location.name} deleted.`);
+    },
+    onError: (caughtError) => setError(caughtError.message),
+  });
+
+  useEffect(() => {
+    if (!formOpen) return;
+    nameInput.current?.focus();
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!save.isPending) closeForm();
+      }
+      if (event.key === 'Tab') {
+        const elements = dialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]',
+        );
+        if (!elements?.length) return;
+        const first = elements[0];
+        const last = elements[elements.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    }
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [formOpen, save.isPending]);
+
+
+  const busy = save.isPending || changeStatus.isPending || removeLocation.isPending;
   const unavailable = busy || query.isPending || query.isError;
   const searchTerm = search.trim().toLowerCase();
   const filtered = locations.filter(
@@ -122,7 +176,9 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
   }
 
   function edit(location: Branch) {
+    openerRef.current = document.activeElement as HTMLElement;
     setEditingId(location.id);
+    setFormOpen(true);
     setForm({
       name: location.name,
       timeZone: location.timeZone,
@@ -131,8 +187,6 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
     });
     setError('');
     setMessage('');
-    nameInput.current?.focus();
-    nameInput.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
   }
 
   function toggleStatus(location: Branch) {
@@ -150,6 +204,13 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
     changeStatus.mutate(location);
   }
 
+  function deleteLocation(location: Branch) {
+    if (busy || !window.confirm(`Permanently delete ${location.name}? Locations with linked records or staff assignments cannot be deleted.`)) return;
+    setError('');
+    setMessage('');
+    removeLocation.mutate(location);
+  }
+
   return (
     <section className="branch-workspace locations-workspace">
       <div className="page-header">
@@ -162,18 +223,18 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
           type="button"
           disabled={unavailable}
           onClick={() => {
+            openerRef.current = document.activeElement as HTMLElement;
             resetForm();
             setError('');
             setMessage('');
-            nameInput.current?.focus();
-            nameInput.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+            setFormOpen(true);
           }}
         >
           <i className="bi bi-plus-lg" aria-hidden="true" /> Add location
         </button>
       </div>
 
-      {error && (
+      {error && !formOpen && (
         <p className="message-banner error" role="alert">
           {error}
         </p>
@@ -185,105 +246,7 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
       )}
 
       <div className="management-grid locations-management-grid">
-        <section className="panel-card branch-form-panel" aria-labelledby="location-form-title">
-          <div className="panel-title-row">
-            <div>
-              <span className="panel-icon green">
-                <i className="bi bi-shop" aria-hidden="true" />
-              </span>
-              <h2 id="location-form-title">{editingId ? 'Edit location' : 'New location'}</h2>
-            </div>
-          </div>
-          <form className="record-form" onSubmit={handleSubmit}>
-            <label className="field-stack">
-              <span>Location name</span>
-              <input
-                ref={nameInput}
-                required
-                maxLength={160}
-                placeholder="e.g. Main Shop or Central Warehouse"
-                value={form.name}
-                disabled={unavailable}
-                onChange={(event) => setForm({ ...form, name: event.target.value })}
-              />
-            </label>
-            <label className="field-stack">
-              <span>Timezone</span>
-              <input
-                required
-                maxLength={64}
-                list="location-timezones"
-                value={form.timeZone}
-                disabled={unavailable}
-                onChange={(event) => setForm({ ...form, timeZone: event.target.value })}
-              />
-              <datalist id="location-timezones">
-                {[
-                  ...new Set([
-                    timeZone,
-                    'Africa/Nairobi',
-                    'Africa/Kampala',
-                    'Africa/Dar_es_Salaam',
-                    'UTC',
-                  ]),
-                ].map((zone) => (
-                  <option key={zone} value={zone} />
-                ))}
-              </datalist>
-            </label>
-            <label className="field-stack">
-              <span>Location type</span>
-              <select
-                value={form.branchType}
-                disabled={unavailable}
-                onChange={(event) =>
-                  setForm({
-                    ...form,
-                    branchType: event.target.value as Branch['branchType'],
-                  })
-                }
-              >
-                <option value="SHOP">Shop</option>
-                <option value="STORE">Store</option>
-                <option value="WAREHOUSE">Warehouse</option>
-                <option value="HOTEL">Hotel / Restaurant</option>
-              </select>
-            </label>
-            <label className="field-stack">
-              <span>Status</span>
-              <select
-                value={form.status}
-                disabled={unavailable}
-                onChange={(event) =>
-                  setForm({ ...form, status: event.target.value as Branch['status'] })
-                }
-              >
-                <option value="ACTIVE">Active</option>
-                <option value="INACTIVE">Inactive</option>
-              </select>
-            </label>
-            <div className="form-actions">
-              {editingId && (
-                <button
-                  className="secondary-action compact-action"
-                  type="button"
-                  disabled={busy}
-                  onClick={resetForm}
-                >
-                  Cancel editing
-                </button>
-              )}
-              <button
-                className="primary-action compact-action"
-                type="submit"
-                disabled={unavailable}
-              >
-                <i className="bi bi-check2" aria-hidden="true" />
-                {save.isPending ? 'Saving...' : editingId ? 'Save changes' : 'Save location'}
-              </button>
-            </div>
-          </form>
-        </section>
+
 
         <section className="panel-card branch-list-panel" aria-labelledby="locations-list-title">
           <div className="panel-title-row">
@@ -393,6 +356,15 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
                           >
                             {location.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
                           </button>
+                          <button
+                            className="text-button danger-text"
+                            type="button"
+                            aria-label={`Delete ${location.name}`}
+                            disabled={busy}
+                            onClick={() => deleteLocation(location)}
+                          >
+                            Delete
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -407,6 +379,113 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
           </p>
         </section>
       </div>
+      {formOpen && (
+        <div className="dialog-backdrop locations-dialog-backdrop" role="presentation" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !save.isPending) closeForm();
+        }}>
+        <section ref={dialogRef} className="panel-card branch-form-panel location-dialog" role="dialog" aria-modal="true" aria-labelledby="location-form-title">
+          <div className="panel-title-row">
+            <div>
+              <span className="panel-icon green">
+                <i className="bi bi-shop" aria-hidden="true" />
+              </span>
+              <h2 id="location-form-title">{editingId ? 'Edit location' : 'New location'}</h2>
+            </div>
+            <button className="text-button location-dialog-close" type="button" aria-label="Close location form" disabled={save.isPending} onClick={closeForm}>?</button>
+          </div>
+          {error && <p className="message-banner error" role="alert">{error}</p>}
+          <form className="record-form" onSubmit={handleSubmit}>
+            <label className="field-stack">
+              <span>Location name</span>
+              <input
+                ref={nameInput}
+                required
+                maxLength={160}
+                placeholder="e.g. Main Shop or Central Warehouse"
+                value={form.name}
+                disabled={unavailable}
+                onChange={(event) => setForm({ ...form, name: event.target.value })}
+              />
+            </label>
+            <label className="field-stack">
+              <span>Timezone</span>
+              <input
+                required
+                maxLength={64}
+                list="location-timezones"
+                value={form.timeZone}
+                disabled={unavailable}
+                onChange={(event) => setForm({ ...form, timeZone: event.target.value })}
+              />
+              <datalist id="location-timezones">
+                {[
+                  ...new Set([
+                    timeZone,
+                    'Africa/Nairobi',
+                    'Africa/Kampala',
+                    'Africa/Dar_es_Salaam',
+                    'UTC',
+                  ]),
+                ].map((zone) => (
+                  <option key={zone} value={zone} />
+                ))}
+              </datalist>
+            </label>
+            <label className="field-stack">
+              <span>Location type</span>
+              <select
+                value={form.branchType}
+                disabled={unavailable}
+                onChange={(event) =>
+                  setForm({
+                    ...form,
+                    branchType: event.target.value as Branch['branchType'],
+                  })
+                }
+              >
+                <option value="SHOP">Shop</option>
+                <option value="STORE">Store</option>
+                <option value="WAREHOUSE">Warehouse</option>
+                <option value="HOTEL">Hotel / Restaurant</option>
+              </select>
+            </label>
+            <label className="field-stack">
+              <span>Status</span>
+              <select
+                value={form.status}
+                disabled={unavailable}
+                onChange={(event) =>
+                  setForm({ ...form, status: event.target.value as Branch['status'] })
+                }
+              >
+                <option value="ACTIVE">Active</option>
+                <option value="INACTIVE">Inactive</option>
+              </select>
+            </label>
+            <div className="form-actions">
+              {
+                <button
+                  className="secondary-action compact-action"
+                  type="button"
+                  disabled={busy}
+                  onClick={closeForm}
+                >
+                  Cancel
+                </button>
+              }
+              <button
+                className="primary-action compact-action"
+                type="submit"
+                disabled={unavailable}
+              >
+                <i className="bi bi-check2" aria-hidden="true" />
+                {save.isPending ? 'Saving...' : editingId ? 'Save changes' : 'Save location'}
+              </button>
+            </div>
+          </form>
+        </section>
+        </div>
+      )}
     </section>
   );
 }

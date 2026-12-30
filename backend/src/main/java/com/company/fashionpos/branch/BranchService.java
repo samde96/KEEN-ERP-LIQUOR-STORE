@@ -3,13 +3,19 @@ package com.company.fashionpos.branch;
 import com.company.fashionpos.organization.Organization;
 import com.company.fashionpos.organization.OrganizationRepository;
 import com.company.fashionpos.shared.security.AuthenticatedUser;
+import com.company.fashionpos.shared.audit.AuditEventService;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,11 +24,16 @@ public class BranchService {
 
   private final BranchRepository branchRepository;
   private final OrganizationRepository organizationRepository;
+  private final JdbcTemplate jdbc;
+  private final AuditEventService audit;
 
   public BranchService(
-      BranchRepository branchRepository, OrganizationRepository organizationRepository) {
+      BranchRepository branchRepository, OrganizationRepository organizationRepository,
+      JdbcTemplate jdbc, AuditEventService audit) {
     this.branchRepository = branchRepository;
     this.organizationRepository = organizationRepository;
+    this.jdbc = jdbc;
+    this.audit = audit;
   }
 
   @Transactional(readOnly = true)
@@ -105,6 +116,28 @@ public class BranchService {
         branch.getTimeZone(),
         BranchStatus.INACTIVE,
         branch.getBranchType());
+  }
+
+  @Transactional
+  public void delete(AuthenticatedUser user, UUID branchId) {
+    Branch branch = branchRepository.findWithinOrganization(branchId, user.organizationId())
+        .orElseThrow(() -> new EntityNotFoundException("Location not found"));
+    jdbc.queryForObject("select id from branches where id = ? for update", UUID.class, branchId);
+    Integer assignments = jdbc.queryForObject(
+        "select count(*) from user_branch_assignments where branch_id = ?", Integer.class, branchId);
+    if (assignments != null && assignments > 0) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT,
+          "This location has staff assignments. Remove the assignments or deactivate the location instead.");
+    }
+    try {
+      branchRepository.delete(branch);
+      branchRepository.flush();
+    } catch (DataIntegrityViolationException exception) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT,
+          "This location has linked records and cannot be deleted. Deactivate it to keep its history.");
+    }
+    audit.record(user, null, "LOCATION_DELETED", "BRANCH", branchId,
+        Map.of("name", branch.getName(), "code", branch.getCode()));
   }
 
   @Transactional(readOnly = true)

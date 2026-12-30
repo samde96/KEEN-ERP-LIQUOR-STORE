@@ -1,6 +1,7 @@
 package com.company.fashionpos.sales;
 
 import com.company.fashionpos.shared.security.AuthenticatedUserService;
+import com.company.fashionpos.mpesa.MpesaEvents;
 import jakarta.validation.Valid;
 import java.security.Principal;
 import java.time.LocalDate;
@@ -24,14 +25,17 @@ public class SaleController {
   private final SaleService saleService;
   private final HotelSalesSummaryService hotelSalesSummary;
   private final AuthenticatedUserService authenticatedUserService;
+  private final MpesaEvents mpesaEvents;
 
   public SaleController(
       SaleService saleService,
       HotelSalesSummaryService hotelSalesSummary,
-      AuthenticatedUserService authenticatedUserService) {
+      AuthenticatedUserService authenticatedUserService,
+      MpesaEvents mpesaEvents) {
     this.saleService = saleService;
     this.hotelSalesSummary = hotelSalesSummary;
     this.authenticatedUserService = authenticatedUserService;
+    this.mpesaEvents = mpesaEvents;
   }
 
   @GetMapping
@@ -59,7 +63,9 @@ public class SaleController {
       @RequestHeader("Idempotency-Key") String idempotencyKey,
       @Valid @RequestBody SaleRequest request,
       Principal principal) {
-    return saleService.createSale(
-        authenticatedUserService.current(principal), idempotencyKey, request);
+    var user = authenticatedUserService.current(principal);
+    var result = saleService.createSale(user, idempotencyKey, request);
+    mpesaEvents.notifyTill(user.organizationId(), request.branchId());
+    return result;
   }
 }

@@ -31,7 +31,9 @@
   display: contents;
 }
 
-.mpesa-manual-receipt { display: grid; gap: 10px; }
+.mpesa-manual-receipt { display: block; }
+.mpesa-manual-receipt summary { cursor: pointer; font-size: .82rem; font-weight: 600; color: var(--text-positive); }
+.mpesa-manual-receipt[open] > :not(summary) { margin-top: .6rem; }
 .mpesa-manual-receipt p { margin: 0; font-size: 0.85rem; }
 
 /* Keep checkout controls and payment status visible together. */
@@ -71,3 +73,9 @@
 .checkout-payment-dialog.payment-dialog { border-radius: 0; }
 
 .payment-key-hint { margin-left: .4rem; color: var(--muted); font-weight: 400; }
+.till-payment-panel { display: grid; gap: 0.65rem; margin: 0.9rem 0; padding: 0.9rem; border: 1px solid #cbded2; border-radius: 10px; background: #f6fbf7; }
+.till-payment-panel p { margin: 0; color: var(--muted); font-size: 0.8rem; line-height: 1.45; }
+.till-payment-list { display: grid; gap: 0.4rem; max-height: 190px; overflow-y: auto; }
+.till-payment-choice { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; padding: 0.65rem; border: 1px solid #d8e3da; border-radius: 7px; background: white; text-align: left; }
+.till-payment-choice.is-selected { border-color: #247342; background: #e5f4e9; }
+.till-payment-choice span, .till-payment-choice small { font-size: 0.77rem; color: var(--muted); }

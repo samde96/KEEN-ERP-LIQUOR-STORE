@@ -11,6 +11,8 @@ let transaction: MpesaPayment | undefined;
 let pushes: { key: string; phoneNumber: string; sale: SaleRequest }[];
 let completed: { key: string; sale: SaleRequest }[];
 let configFails: boolean;
+let tillEnabled: boolean;
+let tillSaleFailsOnce: boolean;
 const storageKey = `keen:mpesa:${testOrganization.id}:${testUser.userId}:${testBranches[0].id}`;
 const reply = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -27,6 +29,8 @@ beforeEach(() => {
   pushes = [];
   completed = [];
   configFails = false;
+  tillEnabled = false;
+  tillSaleFailsOnce = false;
   localStorage.clear();
   document.cookie = 'XSRF-TOKEN=test-token; path=/';
   vi.stubGlobal(
@@ -52,6 +56,13 @@ beforeEach(() => {
         '/api/v1/sales': [],
         '/api/v1/sale-reversals': [],
       };
+      if (path === '/api/v1/mpesa/till/config') return reply({ enabled: tillEnabled });
+      if (path === '/api/v1/mpesa/till/payments') return reply([
+        { id: 'a', receiptNumber: 'CUSTOMER001', amount: 3248, payerMask: '***126', paidAt: '2026-12-30T12:00:00Z' },
+        { id: 'b', receiptNumber: 'CUSTOMER002', amount: 3248, payerMask: '***789', paidAt: '2026-12-30T12:00:01Z' },
+        { id: 'c', receiptNumber: 'MISMATCH03', amount: 2000, payerMask: '***456', paidAt: '2026-12-30T12:00:02Z' },
+        { id: 'd', receiptNumber: 'REVIEW0001', amount: 3248, payerMask: '***999', paidAt: '2026-12-30T12:00:03Z', reviewRequired: true },
+      ]);
       if (path === '/api/v1/mpesa/config')
         return configFails ? reply({ detail: 'Unavailable' }, 503) : reply({ enabled: true });
       if (path.startsWith('/api/v1/mpesa/transactions/by-key/'))
@@ -72,6 +83,7 @@ beforeEach(() => {
         return reply(transaction, 202);
       }
       if (path === '/api/v1/sales' && init?.method === 'POST') {
+        if (tillSaleFailsOnce) { tillSaleFailsOnce = false; throw new TypeError('Connection lost'); }
         const sale: SaleRequest = JSON.parse(String(init.body));
         completed.push({ key: new Headers(init.headers).get('Idempotency-Key') ?? '', sale });
         return reply(
@@ -157,6 +169,22 @@ it('sends one STK request, waits for verification, and binds the verified receip
   expect(localStorage.getItem(storageKey)).toBeNull();
 });
 
+it('waits for the automatic receipt after a successful status query without requiring manual entry', async () => {
+  const user = await checkout();
+  await user.click(screen.getByRole('button', { name: 'Send STK Push' }));
+  await screen.findByText('Enter your M-Pesa PIN on your phone');
+  transaction = { ...transaction!, status: 'PAID_UNCONFIRMED', message: 'Payment received; awaiting verified receipt' };
+  expect(await screen.findByText('Payment received, awaiting receipt', {}, { timeout: 5000 })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Complete Sale/ })).toBeDisabled();
+  expect(screen.getByText(/Confirmation delayed\?/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Transaction code')).not.toBeVisible();
+  succeed();
+  await screen.findByText('Receipt: TESTMPESA01', {}, { timeout: 5000 });
+  await user.click(screen.getByRole('button', { name: /Complete Sale/ }));
+  expect(await screen.findByText('Sale MPESA-001 recorded.')).toBeInTheDocument();
+  expect(completed[0].sale.payments?.[0].paymentReference).toBe('TESTMPESA01');
+}, 30000);
+
 it('restores an unresolved checkout after remounting without sending another prompt', async () => {
   const user = await checkout();
   await user.click(screen.getByRole('button', { name: 'Send STK Push' }));
@@ -202,6 +230,55 @@ it('blocks completion when M-Pesa availability cannot be checked', async () => {
   expect(completed).toHaveLength(0);
 });
 
+
+it('matches the customer transaction code instead of selecting an equal amount automatically', async () => {
+  tillEnabled = true;
+  const user = userEvent.setup();
+  open();
+  await user.click(await screen.findByRole('button', { name: /Oxford Shirt/i }));
+  await user.click(screen.getByRole('button', { name: /Pay KSh 3,248/i }));
+  await user.selectOptions(screen.getByLabelText('Payment method'), 'MPESA');
+  await user.click(await screen.findByLabelText('Customer paid the printed till number'));
+  expect(screen.getByRole('button', { name: /Complete Sale/ })).toBeDisabled();
+  await screen.findByRole('button', { name: /CUSTOMER001/ });
+  await user.type(screen.getByLabelText('Customer transaction code'), 'MISMATCH03');
+  expect(await screen.findByText(/does not match the M-Pesa amount due/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Complete Sale/ })).toBeDisabled();
+  await user.clear(screen.getByLabelText('Customer transaction code'));
+  await user.type(screen.getByLabelText('Customer transaction code'), 'REVIEW0001');
+  expect(await screen.findByText(/conflicting notifications/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Complete Sale/ })).toBeDisabled();
+  await user.clear(screen.getByLabelText('Customer transaction code'));
+  await user.click(await screen.findByRole('button', { name: /CUSTOMER002/ }));
+  await waitFor(() => expect(screen.getByRole('button', { name: /Complete Sale/ })).toBeEnabled());
+  await user.click(screen.getByRole('button', { name: /Complete Sale/ }));
+  await screen.findByText('Sale MPESA-001 recorded.');
+  expect(completed[0].sale.payments?.[0].paymentReference).toBe('CUSTOMER002');
+  expect(pushes).toHaveLength(0);
+  expect(localStorage.getItem(storageKey)).toBeNull();
+}, 30000);
+
+it('retains the same till checkout after the server response is lost', async () => {
+  tillEnabled = true;
+  tillSaleFailsOnce = true;
+  const user = userEvent.setup();
+  open();
+  await user.click(await screen.findByRole('button', { name: /Oxford Shirt/i }));
+  await user.click(screen.getByRole('button', { name: /Pay KSh 3,248/i }));
+  await user.selectOptions(screen.getByLabelText('Payment method'), 'MPESA');
+  await user.click(await screen.findByLabelText('Customer paid the printed till number'));
+  await user.click(await screen.findByRole('button', { name: /CUSTOMER001/ }));
+  await user.click(screen.getByRole('button', { name: /Complete Sale/ }));
+  await within(screen.getByRole('dialog', { name: 'Payment' })).findByText(/server could not confirm this change/i);
+  const saved = JSON.parse(localStorage.getItem(storageKey)!);
+  expect(saved.flow).toBe('till');
+  expect(saved.sale.payments[0].paymentReference).toBe('CUSTOMER001');
+  expect(screen.getByLabelText('Payment method')).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: /Complete Sale/ }));
+  await screen.findByText('Sale MPESA-001 recorded.');
+  expect(completed[0].key).toBe(saved.key);
+  expect(localStorage.getItem(storageKey)).toBeNull();
+}, 30000);
 
 it('adds exact barcode scans to the cart and reports unknown codes', async () => {
   const user = userEvent.setup();

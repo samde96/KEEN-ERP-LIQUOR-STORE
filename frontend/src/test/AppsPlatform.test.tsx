@@ -1153,7 +1153,7 @@ describe('KEEN application platform', () => {
     const fetch = api(hotelReporter);
     open('/reports');
     expect(await screen.findByRole('heading', { name: 'Hotel reports' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Business reports' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Liquor store reports' })).not.toBeInTheDocument();
     expect(document.querySelector('.hotel-reports-embedded .hotel-report-filters')).toBeVisible();
     expect(
       fetch.mock.calls.some(
@@ -1167,6 +1167,10 @@ describe('KEEN application platform', () => {
     await screen.findByRole('heading', { name: 'Settings' });
     expect(await screen.findByLabelText('Automatic daily summary at 9:00 PM')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'VAT Settings' })).toBeInTheDocument();
+    const vatCategories = screen.getByRole('region', { name: 'Product VAT Categories' });
+    expect(within(vatCategories).getByText('Standard rated')).toBeInTheDocument();
+    expect(within(vatCategories).getByText('Exempt')).toBeInTheDocument();
+    expect(within(vatCategories).queryByRole('table')).not.toBeInTheDocument();
     expect(screen.queryByText('Hotel Reports')).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: 'Show hotel reports in Reports' })).not.toBeInTheDocument();
     expect(screen.queryByText(/For unfinished stock entries/)).not.toBeInTheDocument();
@@ -1175,7 +1179,7 @@ describe('KEEN application platform', () => {
   it('hides hotel reports and their shortcut when disabled for a shop organization', async () => {
     api(testUser, testBranches, { ...testOrganization, showHotelReports: false });
     open('/reports');
-    expect(await screen.findByRole('heading', { name: 'Business reports' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Liquor store reports' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Hotel reports' })).not.toBeInTheDocument();
     expect(document.querySelector('#hotel-report-section')).not.toBeInTheDocument();
   });

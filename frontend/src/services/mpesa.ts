@@ -20,7 +20,7 @@ export type MpesaPayment = {
   createdAt: string;
 };
 
-export type MpesaRecovery = { key: string; sale: SaleRequest; transactionId?: string };
+export type MpesaRecovery = { key: string; sale: SaleRequest; transactionId?: string; flow?: 'till' };
 
 export const getMpesaConfig = () => requestJson<{ enabled: boolean }>('/api/v1/mpesa/config');
 export const getMpesaPayment = (id: string) =>
@@ -65,5 +65,24 @@ export function clearMpesaRecovery(storageKey: string) {
     localStorage.removeItem(storageKey);
   } catch {
     /* A completed server payment remains durable. */
+  }
+}
+
+export type TillPayment = { id: string; receiptNumber: string; amount: number; payerMask: string; paidAt: string; reviewRequired: boolean };
+export const getTillConfig = () => requestJson<{ enabled: boolean }>('/api/v1/mpesa/till/config', undefined, { onlineOnly: true });
+export const getTillPayments = (branchId: string, receipt = '') =>
+  requestJson<TillPayment[]>(`/api/v1/mpesa/till/payments?branchId=${encodeURIComponent(branchId)}&receipt=${encodeURIComponent(receipt)}`, undefined, { onlineOnly: true });
+
+export function subscribeMpesaEvents(path: string, onChange: () => void): () => void {
+  if (typeof EventSource === 'undefined') return () => {};
+  const base = import.meta.env.DEV ? '' : (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+  try {
+    const events = new EventSource(`${base}${path}`, { withCredentials: true });
+    events.addEventListener('ready', onChange);
+    events.addEventListener('changed', onChange);
+    return () => events.close();
+  } catch {
+    // Polling remains active when the browser cannot open an event stream.
+    return () => {};
   }
 }

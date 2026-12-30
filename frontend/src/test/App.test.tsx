@@ -1048,6 +1048,9 @@ describe('App', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: 'Users' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'New User' }));
+    expect(screen.getByRole('dialog', { name: 'Register User' })).toBeInTheDocument();
     await user.type(screen.getByLabelText(/^Display Name$/i), 'New User');
     await user.type(screen.getByLabelText(/^Email$/i), 'new-user@example.com');
     await user.type(screen.getByLabelText(/^Password$/i), 'new-user-password');
@@ -1837,6 +1840,11 @@ describe('App', () => {
         return jsonResponse(expenses);
       }
 
+      if (url.endsWith('/api/v1/expenses/expense-002') && method === 'DELETE') {
+        expenses = expenses.filter((expense) => expense.id !== 'expense-002');
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+
       if (url.endsWith('/api/v1/expenses') && method === 'POST') {
         expect(init?.body).toBe(
           JSON.stringify({
@@ -1867,14 +1875,25 @@ describe('App', () => {
     expect(screen.queryByText(/Spend by Category/i)).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText(/^category$/i), 'Utilities');
     await user.type(screen.getByLabelText(/^description$/i), 'Electricity bill');
-    await user.type(screen.getByLabelText(/^vendor$/i), 'Kenya Power');
+    await user.click(screen.getByText('Additional details'));
+    await user.type(screen.getByLabelText(/^vendor/i), 'Kenya Power');
     await user.type(screen.getByLabelText(/^amount$/i), '1800');
-    await user.type(screen.getByLabelText(/^reference$/i), 'MPE-002');
-    await user.type(screen.getByLabelText(/^notes$/i), 'Monthly bill');
+    await user.type(screen.getByLabelText(/^payment reference/i), 'MPE-002');
+    await user.type(screen.getByLabelText(/^notes/i), 'Monthly bill');
     await user.click(screen.getByRole('button', { name: /^Record Expense$/i }));
 
     expect(await screen.findByText('EXP-002 recorded.')).toBeInTheDocument();
     expect((await screen.findAllByText('Electricity bill')).length).toBeGreaterThan(0);
+    const row = screen.getByText('Electricity bill').closest('tr')!;
+    expect(within(row).queryByText('EXP-002')).not.toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Void' })).not.toBeInTheDocument();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await user.click(within(row).getByRole('button', { name: 'Delete' }));
+    expect(screen.getByText('Electricity bill')).toBeInTheDocument();
+    await user.click(within(row).getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Expense deleted.')).toBeInTheDocument();
+    expect(screen.queryByText('Electricity bill')).not.toBeInTheDocument();
+    confirm.mockRestore();
   });
 });
 

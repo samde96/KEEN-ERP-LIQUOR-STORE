@@ -72,7 +72,9 @@ public class SecurityConfig {
                 csrf.csrfTokenRepository(csrfTokenRepository)
                     .ignoringRequestMatchers(
                         new org.springframework.security.web.util.matcher.AntPathRequestMatcher(
-                            "/api/v1/mpesa/callback/**", "POST"))
+                            "/api/v1/mpesa/callback/**", "POST"),
+                        new org.springframework.security.web.util.matcher.AntPathRequestMatcher(
+                            "/api/v1/payment-confirmation/**", "POST"))
                     .csrfTokenRequestHandler(csrfTokenRequestHandler))
         .cors(Customizer.withDefaults())
         .sessionManagement(
@@ -95,7 +97,7 @@ public class SecurityConfig {
                     .permitAll()
                     .requestMatchers(SecurityConfig::restrictedHotelSalesRequest)
                     .denyAll()
-                    .requestMatchers(HttpMethod.POST, "/api/v1/mpesa/callback/**")
+                    .requestMatchers(HttpMethod.POST, "/api/v1/mpesa/callback/**", "/api/v1/payment-confirmation/**")
                     .permitAll()
                     .requestMatchers("/api/v1/mpesa/**")
                     .hasAnyAuthority(ADMIN_MANAGE, POS_SELL)

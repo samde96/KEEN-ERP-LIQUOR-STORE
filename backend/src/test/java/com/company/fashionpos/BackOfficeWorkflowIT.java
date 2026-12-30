@@ -254,9 +254,30 @@ class BackOfficeWorkflowIT {
     assertThat(expenses.get(0).get("expenseNumber").asText())
         .isEqualTo(expense.get("expenseNumber").asText());
 
-    JsonNode voidedExpense =
-        deleteJson("/api/v1/expenses/%s".formatted(expense.get("id").asText()));
-    assertThat(voidedExpense.get("status").asText()).isEqualTo("VOID");
+    mockMvc.perform(withSessionAndCsrf(delete("/api/v1/expenses/%s".formatted(expense.get("id").asText())), session, csrf))
+        .andExpect(status().isNoContent());
+    assertThat(getJson("/api/v1/expenses")).isEmpty();
+    assertThat(jdbcTemplate.queryForObject(
+        "select count(*) from audit_events where action='EXPENSE_DELETED' and target_id=?",
+        Integer.class, java.util.UUID.fromString(expense.get("id").asText()))).isEqualTo(1);
+  }
+
+  @Test
+  void permanentlyDeletesOnlyLocationsWithoutLinkedRecords() throws Exception {
+    String emptyId = createBranch("Empty location", "EMPTY", "Africa/Nairobi").get("id").asText();
+    mockMvc.perform(withSessionAndCsrf(delete("/api/v1/branches/" + emptyId + "/permanent"), session, csrf))
+        .andExpect(status().isNoContent());
+    assertThat(jdbcTemplate.queryForObject("select count(*) from branches where id=?", Integer.class,
+        java.util.UUID.fromString(emptyId))).isZero();
+    assertThat(jdbcTemplate.queryForObject("select count(*) from audit_events where action='LOCATION_DELETED' and target_id=?",
+        Integer.class, java.util.UUID.fromString(emptyId))).isEqualTo(1);
+
+    String usedId = createBranch("Used location", "USED", "Africa/Nairobi").get("id").asText();
+    createExpense(usedId);
+    mockMvc.perform(withSessionAndCsrf(delete("/api/v1/branches/" + usedId + "/permanent"), session, csrf))
+        .andExpect(status().isConflict());
+    assertThat(jdbcTemplate.queryForObject("select count(*) from branches where id=?", Integer.class,
+        java.util.UUID.fromString(usedId))).isEqualTo(1);
   }
 
   @Test
@@ -579,17 +600,6 @@ class BackOfficeWorkflowIT {
     String content =
         mockMvc
             .perform(withSessionAndCsrf(post(path), session, csrf))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-    return objectMapper.readTree(content);
-  }
-
-  private JsonNode deleteJson(String path) throws Exception {
-    String content =
-        mockMvc
-            .perform(withSessionAndCsrf(delete(path), session, csrf))
             .andExpect(status().isOk())
             .andReturn()
             .getResponse()

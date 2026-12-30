@@ -456,6 +456,10 @@ export function deactivateBranch(branchId: string) {
   });
 }
 
+export function deleteBranch(branchId: string) {
+  return requestJson<void>(`/api/v1/branches/${branchId}/permanent`, { method: 'DELETE' });
+}
+
 export function getSuppliers() {
   const user = getOfflineIdentity();
   if (
@@ -990,6 +994,14 @@ export function createSale(sale: SaleRequest, idempotencyKey: string, manualMpes
   return queueSale(sale, idempotencyKey, manualMpesa);
 }
 
+export function createVerifiedTillSale(sale: SaleRequest, idempotencyKey: string) {
+  return requestJson<Sale>('/api/v1/sales', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(sale),
+  }, { onlineOnly: true });
+}
+
 export function getExpenses() {
   return requestJson<Expense[]>('/api/v1/expenses');
 }
@@ -1010,8 +1022,8 @@ export function markExpensePaid(expenseId: string) {
   });
 }
 
-export function voidExpense(expenseId: string) {
-  return requestJson<Expense>(`/api/v1/expenses/${expenseId}`, {
+export function deleteExpense(expenseId: string) {
+  return requestJson<void>(`/api/v1/expenses/${expenseId}`, {
     method: 'DELETE',
   });
 }

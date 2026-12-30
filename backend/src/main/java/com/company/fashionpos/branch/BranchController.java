@@ -46,6 +46,12 @@ public class BranchController {
     return branchService.update(authenticatedUserService.current(principal), branchId, request);
   }
 
+  @DeleteMapping("/{branchId}/permanent")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void delete(@PathVariable UUID branchId, Principal principal) {
+    branchService.delete(authenticatedUserService.current(principal), branchId);
+  }
+
   @DeleteMapping("/{branchId}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void deactivate(@PathVariable UUID branchId, Principal principal) {

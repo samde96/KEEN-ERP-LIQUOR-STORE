@@ -30,6 +30,8 @@ public class MpesaLedger {
   private final ObjectMapper json;
   private final MpesaCrypto crypto;
   private final MpesaProperties properties;
+  @org.springframework.beans.factory.annotation.Value("${app.mpesa.c2b-enabled:false}")
+  private boolean c2bEnabled;
 
   public MpesaLedger(
       JdbcTemplate jdbc, ObjectMapper json, MpesaCrypto crypto, MpesaProperties properties) {
@@ -147,6 +149,8 @@ public class MpesaLedger {
     if (!receipt.matches("[A-Z0-9]{8,40}"))
       throw new IllegalArgumentException("Enter a valid M-Pesa transaction code");
     if (tx.status().equals("SUCCEEDED") && receipt.equals(tx.receiptNumber())) return tx.payment();
+    lockReceipt(receipt);
+    if (tillReceiptClaimed(receipt) || receiptRecordedInSale(user.organizationId(), receipt)) throw conflict("This transaction code is already linked to a sale");
     boolean eligible = tx.status().equals("PAID_UNCONFIRMED")
         || (tx.status().equals("REVIEW") && Integer.valueOf(0).equals(tx.resultCode())
             && "Payment needs reconciliation. Do not charge again.".equals(tx.message()));
@@ -427,6 +431,11 @@ public class MpesaLedger {
       String receipt = metadata.getOrDefault("MpesaReceiptNumber", json.nullNode()).asText("");
       if (!receipt.matches("[A-Z0-9]{8,40}"))
         throw new IllegalArgumentException("Missing or invalid payment receipt");
+      lockReceipt(receipt);
+      if (tillReceiptClaimed(receipt) || receiptRecordedInSale(tx.organizationId(), receipt)) {
+        review(id, "This transaction code is already linked to a till sale");
+        return;
+      }
       java.time.Instant paidAt;
       try {
         paidAt =
@@ -530,6 +539,20 @@ public class MpesaLedger {
             .filter(p -> p.method() == PaymentMethod.MPESA)
             .findFirst()
             .orElseThrow();
+    if (existing.isEmpty() && c2bEnabled) {
+      String receipt = payment.paymentReference() == null ? "" : payment.paymentReference().trim().toUpperCase(Locale.ROOT);
+      if (!receipt.matches("[A-Z0-9]{8,40}")) throw conflict("Enter the customer's M-Pesa transaction code");
+      lockReceipt(receipt);
+      if (!jdbc.queryForList("select id from mpesa_transactions where receipt_number=?", UUID.class, receipt).isEmpty()
+          || receiptRecordedInSale(user.organizationId(), receipt))
+        throw conflict("This transaction code is already used by another checkout");
+      int claimed = jdbc.update("""
+          update mpesa_till_payments set sale_id=?, claimed_at=now(), claimed_by=?
+          where organization_id=? and branch_id=? and receipt_number=? and amount=? and sale_id is null and not review_required
+          """, saleId, user.userId(), user.organizationId(), request.branchId(), receipt, payment.amount());
+      if (claimed != 1) throw conflict("Till payment not found, already used, or amount does not match");
+      return;
+    }
     Transaction tx =
         existing.stream()
             .findFirst()
@@ -545,6 +568,21 @@ public class MpesaLedger {
           "This M-Pesa payment is unconfirmed, already used, or belongs to a different checkout");
     jdbc.update(
         "update mpesa_transactions set sale_id=?,updated_at=now() where id=?", saleId, tx.id());
+  }
+
+  private void lockReceipt(String receipt) {
+    jdbc.queryForObject("select pg_advisory_xact_lock(hashtextextended(?, 0)) is null", Boolean.class, "mpesa-receipt:" + receipt);
+  }
+
+  private boolean receiptRecordedInSale(UUID organizationId, String receipt) {
+    Integer count = jdbc.queryForObject("select count(*) from payments where organization_id=? and method='MPESA' and upper(trim(reference))=?", Integer.class, organizationId, receipt);
+    return count != null && count > 0;
+  }
+
+  private boolean tillReceiptClaimed(String receipt) {
+    if (!c2bEnabled) return false;
+    Integer count = jdbc.queryForObject("select count(*) from mpesa_till_payments where receipt_number=? and sale_id is not null", Integer.class, receipt);
+    return count != null && count > 0;
   }
 
   static String text(JsonNode node, String field) {
@@ -571,6 +609,15 @@ public class MpesaLedger {
     if (request.payments() == null
         || request.payments().stream().noneMatch(p -> p.method() == PaymentMethod.MPESA))
       throw new IllegalArgumentException("Manual M-Pesa mode requires an M-Pesa tender");
+    for (var payment : request.payments()) {
+      if (payment.method() != PaymentMethod.MPESA || payment.paymentReference() == null) continue;
+      String receipt = payment.paymentReference().trim().toUpperCase(Locale.ROOT);
+      if (!receipt.matches("[A-Z0-9]{8,40}")) continue;
+      lockReceipt(receipt);
+      if (receiptRecordedInSale(user.organizationId(), receipt) || tillReceiptClaimed(receipt)
+          || !jdbc.queryForList("select id from mpesa_transactions where receipt_number=?", UUID.class, receipt).isEmpty())
+        throw conflict("This transaction code is already used by another checkout");
+    }
   }
 
   static String identifier(JsonNode node, String field) {

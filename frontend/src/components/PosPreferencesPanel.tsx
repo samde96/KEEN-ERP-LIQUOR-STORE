@@ -33,7 +33,12 @@ export default function PosPreferencesPanel() {
   if (!form) return <p role="alert">Reminder settings could not be loaded.</p>;
   return (
     <section className="panel-card operations-panel">
-      <h2>Notifications, sales summaries & stock reminders</h2>
+      <div className="settings-section-heading">
+        <div>
+          <h2>Notifications, sales summaries &amp; stock reminders</h2>
+          <p>Choose how the store receives updates and when stock reminders appear.</p>
+        </div>
+      </div>
       <form
         className="record-form"
         onSubmit={(e) => {
@@ -49,7 +54,7 @@ export default function PosPreferencesPanel() {
             onChange={(e) => setForm({ ...form, timeZone: e.target.value })}
           />
         </label>
-        <label>
+        <label className="settings-toggle">
           <input
             type="checkbox"
             checked={form.dailySummaryEnabled}
@@ -57,7 +62,7 @@ export default function PosPreferencesPanel() {
           />{' '}
           Automatic daily summary at 9:00 PM
         </label>
-        <label>
+        <label className="settings-toggle">
           <input
             type="checkbox"
             checked={form.inAppEnabled || form.emailEnabled}
@@ -66,7 +71,7 @@ export default function PosPreferencesPanel() {
           />{' '}
           In-system daily summary
         </label>
-        <label>
+        <label className="settings-toggle">
           <input
             type="checkbox"
             checked={form.emailEnabled}
@@ -92,7 +97,7 @@ export default function PosPreferencesPanel() {
             onChange={(event) => setForm({ ...form, notificationEmail: event.target.value })}
           />
         </label>
-        <fieldset className="wide-field">
+        <fieldset className="wide-field settings-recipients">
           <legend>Summary recipients (defaults to administrators)</legend>
           {users.isError && (
             <p role="alert">Recipients could not be loaded. Existing selections are preserved.</p>
@@ -180,7 +185,7 @@ export default function PosPreferencesPanel() {
             Reminder settings saved.
           </p>
         )}
-        <button className="primary-action compact-action" disabled={save.isPending} type="submit">
+        <button className="primary-action compact-action settings-save-reminders" disabled={save.isPending} type="submit">
           {save.isPending ? 'Saving…' : 'Save reminder settings'}
         </button>
       </form>

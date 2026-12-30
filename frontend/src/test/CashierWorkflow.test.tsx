@@ -111,6 +111,7 @@ it('assigns Cashier alone and requires a shop before saving a user', async () =>
   api(testUser);
   const user = userEvent.setup();
   open('/users');
+  await user.click(await screen.findByRole('button', { name: 'New User' }));
   await screen.findByLabelText('Cashier (CASHIER)');
   await user.type(screen.getByLabelText('Display Name'), 'New Cashier');
   await user.type(screen.getByLabelText('Email'), 'cashier@example.test');
@@ -139,6 +140,7 @@ it('assigns Waiter alone and requires a location before saving a user', async ()
   api(testUser, [...testRoles, waiterRole]);
   const user = userEvent.setup();
   open('/users');
+  await user.click(await screen.findByRole('button', { name: 'New User' }));
   await screen.findByLabelText('Waiter (WAITER)');
   await user.type(screen.getByLabelText('Display Name'), 'New Waiter');
   await user.type(screen.getByLabelText('Email'), 'waiter@example.test');

@@ -93,6 +93,12 @@ public class ApiExceptionHandler {
   private static final org.slf4j.Logger log =
       org.slf4j.LoggerFactory.getLogger(ApiExceptionHandler.class);
 
+  @ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestNotUsableException.class)
+  void disconnectedStream(org.springframework.web.context.request.async.AsyncRequestNotUsableException exception) {
+    // The client has disconnected; the response can no longer carry an error body.
+    log.debug("Client disconnected from an asynchronous response");
+  }
+
   @ExceptionHandler(Exception.class)
   ProblemDetail unexpected(Exception exception) {
     // Log the full exception for server-side diagnostics while returning a safe problem detail to
