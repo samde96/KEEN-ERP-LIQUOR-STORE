@@ -113,8 +113,7 @@ export default function HrAdminDashboard({ currencyCode }: { currencyCode: strin
   const locations = branches.filter(
     (branch) =>
       branch.branchType === 'STORE' ||
-      branch.branchType === 'SHOP' ||
-      branch.branchType === 'HOTEL',
+      branch.branchType === 'SHOP',
   );
   const firstDay = `${month}-01`;
   const nextMonth = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1))

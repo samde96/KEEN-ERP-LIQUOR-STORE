@@ -5,7 +5,6 @@ import type { CurrentUser, Organization } from '../data/types';
 import {
   getCustomers,
   getExpenses,
-  getHotelSalesSummary,
   getInventory,
   getProducts,
   getSales,
@@ -45,13 +44,7 @@ export function AppWorkspace({
   ]);
   const salesQuery = useQuery({
     queryKey: ['sales', 'app-summary', branchId],
-    queryFn: async () => {
-      const [sales, hotel] = await Promise.all([
-        getSales(),
-        getHotelSalesSummary(branchId || undefined),
-      ]);
-      return { sales, hotel };
-    },
+    queryFn: async () => ({ sales: await getSales() }),
     enabled: appId === 'sales' && canReadSales,
   });
   const customersQuery = useQuery({
@@ -75,7 +68,6 @@ export function AppWorkspace({
   const inventory = inBranch(inventoryQuery.data ?? [], branchId);
   const receipts = inBranch(receiptsQuery.data ?? [], branchId);
   const sales = inBranch(salesQuery.data?.sales ?? [], branchId);
-  const hotelSales = salesQuery.data?.hotel;
   const expenses = inBranch(expensesQuery.data ?? [], branchId);
   const customers = inBranch(customersQuery.data ?? [], branchId);
   const formatNumber = (value: number) => value.toLocaleString('en-KE');
@@ -130,14 +122,14 @@ export function AppWorkspace({
       [
         'Recorded sales',
         money(
-          sales.reduce((sum, sale) => sum + sale.totalAmount, 0) + (hotelSales?.totalAmount ?? 0),
+          sales.reduce((sum, sale) => sum + sale.totalAmount, 0),
         ),
-        'POS and closed Hotel restaurant orders',
+        'Completed store sales',
       ],
       [
         'Transactions',
-        formatNumber(sales.length + (hotelSales?.transactions ?? 0)),
-        `${scope} · includes completed Hotel orders`,
+        formatNumber(sales.length),
+        `${scope} · completed store sales`,
       ],
       [
         'Items sold',
@@ -145,9 +137,9 @@ export function AppWorkspace({
           sales.reduce(
             (sum, sale) => sum + sale.lines.reduce((n, line) => n + line.quantity, 0),
             0,
-          ) + (hotelSales?.itemsSold ?? 0),
+          ),
         ),
-        'POS and Hotel restaurant quantities',
+        'Store sales quantities',
       ],
       ['Available workspaces', String(modules.length), 'History, quotations and invoices'],
     ];

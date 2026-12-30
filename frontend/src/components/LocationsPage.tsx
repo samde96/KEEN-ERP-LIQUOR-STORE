@@ -446,7 +446,6 @@ export default function LocationsPage({ timeZone }: { timeZone: string }) {
                 <option value="SHOP">Shop</option>
                 <option value="STORE">Store</option>
                 <option value="WAREHOUSE">Warehouse</option>
-                <option value="HOTEL">Hotel / Restaurant</option>
               </select>
             </label>
             <label className="field-stack">

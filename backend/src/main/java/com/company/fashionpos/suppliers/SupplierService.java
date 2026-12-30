@@ -9,7 +9,10 @@ import java.math.RoundingMode;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class SupplierService {
@@ -82,6 +85,24 @@ public class SupplierService {
             .findWithinOrganization(supplierId, user.organizationId())
             .orElseThrow(() -> new EntityNotFoundException("Supplier not found"));
     supplier.deactivate();
+  }
+
+  @Transactional
+  public void delete(AuthenticatedUser user, UUID supplierId) {
+    Supplier supplier = supplierRepository.findWithinOrganization(supplierId, user.organizationId())
+        .orElseThrow(() -> new EntityNotFoundException("Supplier not found"));
+    if (supplierRepository.hasLinkedRecords(supplierId)) throw linkedSupplier();
+    try {
+      supplierRepository.delete(supplier);
+      supplierRepository.flush();
+    } catch (DataIntegrityViolationException exception) {
+      throw linkedSupplier();
+    }
+  }
+
+  private static ResponseStatusException linkedSupplier() {
+    return new ResponseStatusException(HttpStatus.CONFLICT,
+        "This supplier is linked to products or purchasing records and cannot be deleted. Deactivate the supplier instead.");
   }
 
   private static void updateSupplierDetails(

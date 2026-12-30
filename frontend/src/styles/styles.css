@@ -4107,6 +4107,22 @@ tbody tr:last-child td {
   gap: 0.9rem;
 }
 
+.pos-product-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.pos-product-pagination > div {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .product-card {
   position: relative;
   overflow: hidden;
@@ -13073,3 +13089,9 @@ td {
 .user-entry-form .checkbox-group-options input { flex: 0 0 16px; margin-top: .1rem; }
 .user-entry-form .checkbox-group-options label span { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 380px) { .user-entry-form .checkbox-group-options { grid-template-columns: minmax(0, 1fr); } }
+.supplier-dialog-backdrop { z-index: 1100; padding: 1rem; }
+.supplier-dialog-backdrop > .supplier-dialog { width: min(100%, 560px); max-height: calc(100dvh - 2rem); overflow-y: auto; }
+.supplier-dialog-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1.25rem; }
+.supplier-dialog-header h2 { margin: 0 0 .35rem; }
+.supplier-dialog-header p { margin: 0; color: #667085; }
+.supplier-dialog-close { flex: none; font-size: 1.75rem; line-height: 1; min-width: 2.5rem; min-height: 2.5rem; }

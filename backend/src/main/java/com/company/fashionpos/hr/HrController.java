@@ -368,7 +368,7 @@ public class HrController {
             from employees e
             join branches b on b.id = e.primary_branch_id
             left join job_titles jt on jt.id = e.job_title_id
-            where e.organization_id = ? and b.branch_type in ('STORE', 'SHOP', 'HOTEL')
+            where e.organization_id = ? and b.branch_type in ('STORE', 'SHOP')
             """);
     List<Object> args = new ArrayList<>();
     args.add(user.organizationId());
@@ -679,7 +679,7 @@ public class HrController {
             join employees e on e.id = a.employee_id
             join branches b on b.id = a.branch_id
             where a.organization_id = ? and a.attendance_date = ?
-              and b.branch_type in ('STORE', 'SHOP', 'HOTEL')
+              and b.branch_type in ('STORE', 'SHOP')
             """);
     List<Object> args = new ArrayList<>(List.of(user.organizationId(), date));
     appendBranchScope(sql, args, user);
@@ -781,7 +781,7 @@ public class HrController {
             """
             select e.id from employees e join branches b on b.id = e.primary_branch_id
             where e.organization_id = ? and e.active = true
-              and b.branch_type in ('STORE', 'SHOP', 'HOTEL')
+              and b.branch_type in ('STORE', 'SHOP')
             """,
             UUID.class,
             user.organizationId());
@@ -829,7 +829,7 @@ public class HrController {
             join employees e on e.id = r.employee_id
             join branches b on b.id = r.branch_id
             join leave_types t on t.id = r.leave_type_id
-            where r.organization_id = ? and b.branch_type in ('STORE', 'SHOP', 'HOTEL')
+            where r.organization_id = ? and b.branch_type in ('STORE', 'SHOP')
             """);
     List<Object> args = new ArrayList<>();
     args.add(user.organizationId());
@@ -863,7 +863,7 @@ public class HrController {
               join branches b on b.id = e.primary_branch_id
               left join job_titles j on j.id = e.job_title_id
               where e.organization_id = ? and e.active = true
-                and b.branch_type in ('STORE', 'SHOP', 'HOTEL')
+                and b.branch_type in ('STORE', 'SHOP')
             """);
     List<Object> args = new ArrayList<>(List.of(user.organizationId()));
     appendReportBranchScope(sql, args, user, branchId, "b");
@@ -900,22 +900,6 @@ public class HrController {
     sql.append(
         """
               group by s.cashier_id
-              union all
-              select o.operator_id as "userId", coalesce(sum(o.total), 0) as sales,
-                     count(*) as transactions
-              from hotel_orders o
-              join branches b on b.id = o.branch_id
-              where o.organization_id = ? and o.status = 'CLOSED'
-                and coalesce(o.paid_at, o.created_at) >= ?
-                and coalesce(o.paid_at, o.created_at) < ?
-            """);
-    args.add(user.organizationId());
-    args.add(from.atStartOfDay(ZoneId.of("Africa/Nairobi")).toOffsetDateTime());
-    args.add(to.atStartOfDay(ZoneId.of("Africa/Nairobi")).toOffsetDateTime());
-    appendReportBranchScope(sql, args, user, branchId, "b");
-    sql.append(
-        """
-              group by o.operator_id
             ), sales_by_user as (
               select "userId", sum(sales) as sales, sum(transactions) as transactions
               from sales
@@ -977,7 +961,7 @@ public class HrController {
             join employees e on e.id = a.employee_id
             join branches b on b.id = a.branch_id
             where a.organization_id = ? and a.attendance_date >= ? and a.attendance_date < ?
-              and b.branch_type in ('STORE', 'SHOP', 'HOTEL')
+              and b.branch_type in ('STORE', 'SHOP')
             """);
     List<Object> attendanceArgs = new ArrayList<>(List.of(user.organizationId(), from, to));
     appendReportBranchScope(attendanceSql, attendanceArgs, user, branchId, "b");
@@ -1123,7 +1107,7 @@ public class HrController {
             where id = ? and organization_id = ? and status = 'PENDING_APPROVAL'
               and branch_id in (
                 select id from branches where organization_id = ?
-                  and branch_type in ('STORE', 'SHOP', 'HOTEL')
+                  and branch_type in ('STORE', 'SHOP')
               )
             """,
             decision.status(),
@@ -1217,7 +1201,7 @@ public class HrController {
             from employees e
             join branches b on b.id = e.primary_branch_id
             where e.organization_id = ? and e.active = true
-              and b.branch_type in ('STORE', 'SHOP', 'HOTEL') and e.user_id = ?
+              and b.branch_type in ('STORE', 'SHOP') and e.user_id = ?
             """,
             user.organizationId(),
             user.userId());
@@ -1231,7 +1215,7 @@ public class HrController {
               from employees e
               join branches b on b.id = e.primary_branch_id
               where e.organization_id = ? and e.active = true and e.user_id is null
-                and lower(e.email) = lower(?) and b.branch_type in ('STORE', 'SHOP', 'HOTEL')
+                and lower(e.email) = lower(?) and b.branch_type in ('STORE', 'SHOP')
               """,
               user.organizationId(),
               user.email());
@@ -1290,7 +1274,7 @@ public class HrController {
                 """
             select id from branches
             where id = ? and organization_id = ? and status = 'ACTIVE'
-              and branch_type in ('STORE', 'SHOP', 'HOTEL')
+              and branch_type in ('STORE', 'SHOP')
             """,
                 UUID.class,
                 branchId,
@@ -1298,7 +1282,7 @@ public class HrController {
             .isEmpty();
     if (!valid) {
       throw new ResponseStatusException(
-          HttpStatus.BAD_REQUEST, "Choose an active store, shop or hotel");
+          HttpStatus.BAD_REQUEST, "Choose an active store or shop");
     }
   }
 

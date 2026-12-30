@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -48,9 +49,15 @@ public class SupplierController {
     return supplierService.update(authenticatedUserService.current(principal), supplierId, request);
   }
 
-  @DeleteMapping("/{supplierId}")
+  @PatchMapping("/{supplierId}/deactivate")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void deactivate(@PathVariable UUID supplierId, Principal principal) {
     supplierService.deactivate(authenticatedUserService.current(principal), supplierId);
+  }
+
+  @DeleteMapping("/{supplierId}")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void delete(@PathVariable UUID supplierId, Principal principal) {
+    supplierService.delete(authenticatedUserService.current(principal), supplierId);
   }
 }

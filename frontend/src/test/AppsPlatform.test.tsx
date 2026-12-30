@@ -744,67 +744,66 @@ describe('KEEN application platform', () => {
     expect(screen.getByRole('link', { name: 'Open Inventory' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Open Sales' })).not.toBeInTheDocument();
   });
-  it('includes completed Hotel restaurant orders in the Sales app overview', async () => {
-    const fetch = api();
-    open('/apps/sales');
-    expect(await screen.findByRole('heading', { name: 'Sales Overview' })).toBeInTheDocument();
-    const revenue = screen.getByText('Recorded sales').parentElement;
-    await waitFor(() => expect(revenue).toHaveTextContent('1,250'));
-    const transactions = screen.getByText('Transactions').parentElement;
-    expect(transactions).toHaveTextContent('2');
-    const items = screen.getByText('Items sold').parentElement;
-    expect(items).toHaveTextContent('4');
-    expect(
-      fetch.mock.calls.some(([input]) => {
-        const url = new URL(String(input), 'http://localhost');
-        return (
-          url.pathname === '/api/v1/sales/hotel-summary' &&
-          url.searchParams.get('branchId') === testBranches[0].id
-        );
-      }),
-    ).toBe(true);
+  it('shows two pages of POS products and searches the whole catalog', async () => {
+    const user = userEvent.setup();
+    const products = Array.from({ length: 12 }, (_, index) => ({
+      ...testProducts[0], id: `product-${index}`, name: `Bottle ${String(index + 1).padStart(2, '0')}`, sku: `SKU-${index}`,
+    }));
+    api(testUser, testBranches, testOrganization, false, { '/api/v1/catalog/products': products });
+    open('/pos');
+    expect(await screen.findByText('Bottle 01')).toBeInTheDocument();
+    expect(screen.queryByText('Bottle 09')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByText('Bottle 09')).toBeInTheDocument();
+    expect(screen.queryByText('Bottle 01')).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText('Search product by name, SKU, category, size, or color'), 'Bottle 01');
+    expect(screen.getByText('Bottle 01')).toBeInTheDocument();
+    expect(screen.queryByText('Bottle 09')).not.toBeInTheDocument();
   });
-  it('shows Hotel food and products sold in Sales history', async () => {
-    api(testUser, testBranches, testOrganization, false, {
-      '/api/v1/hotel/sales-history': [
-        {
-          id: 'hotel-order-1',
-          branchId: testBranches[0].id,
-          branchName: testBranches[0].name,
-          reference: 'HOTEL-20261107-001',
-          customerName: 'Walk-in Customer',
-          total: 1850,
-          method: 'CASH',
-          status: 'CLOSED',
-          createdAt: new Date().toISOString(),
-          lines: [
-            {
-              itemId: 'food-1',
-              itemType: 'FOOD',
-              itemName: 'Grilled Tilapia',
-              quantity: 1,
-              unitPrice: 1500,
-              total: 1500,
-            },
-            {
-              itemId: 'product-1',
-              itemType: 'PRODUCT',
-              itemName: 'Bottled Water',
-              quantity: 2,
-              unitPrice: 175,
-              total: 350,
-            },
-          ],
-        },
-      ],
+  it('shows suppliers first and opens a simple supplier form on request', async () => {
+    const user = userEvent.setup();
+    api();
+    open('/suppliers');
+    expect(await screen.findByText('Keen Supplier')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /new supplier/i }));
+    const dialog = screen.getByRole('dialog', { name: 'New supplier' });
+    expect(within(dialog).getByLabelText('Supplier name')).toHaveFocus();
+    expect(within(dialog).getAllByRole('textbox')).toHaveLength(4);
+    expect(within(dialog).queryByLabelText('KRA PIN')).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /edit/i }));
+    expect(within(screen.getByRole('dialog', { name: 'Edit supplier' })).getByLabelText('Supplier name')).toHaveValue('Keen Supplier');
+  });
+  it('confirms before sending a supplier deletion request', async () => {
+    const user = userEvent.setup();
+    const fetch = api();
+    const originalFetch = fetch.getMockImplementation()!;
+    fetch.mockImplementation((input, init) => {
+      if (init?.method === 'DELETE' && String(input).includes('/api/v1/suppliers/')) {
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return originalFetch(input, init);
     });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    open('/suppliers');
+    await screen.findByText('Keen Supplier');
+    await user.click(screen.getByRole('button', { name: 'Delete Keen Supplier' }));
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Delete Keen Supplier' }));
+    await waitFor(() => expect(fetch.mock.calls.some(([input, init]) =>
+      String(input).includes(`/api/v1/suppliers/${testSuppliers[0].id}`) && init?.method === 'DELETE',
+    )).toBe(true));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    confirm.mockRestore();
+  });
+  it('uses store sales only in sales history', async () => {
+    const fetch = api();
     open('/sales');
-    expect(await screen.findByRole('heading', { name: 'Hotel restaurant orders' })).toBeVisible();
-    expect(await screen.findByText('Grilled Tilapia × 1')).toBeVisible();
-    expect(await screen.findByText('Bottled Water × 2')).toBeVisible();
-    expect(screen.getByText('HOTEL-20261107-001')).toBeVisible();
-    const hotelTable = screen.getByRole('table', { name: 'Hotel restaurant sales history' });
-    expect(within(hotelTable).getByText(/1,850/)).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Sales', level: 1 })).toBeInTheDocument();
+    await waitFor(() => expect(fetch.mock.calls.some(([input]) => String(input).includes('/api/v1/sales'))).toBe(true));
+    expect(fetch.mock.calls.some(([input]) => String(input).includes('/hotel'))).toBe(false);
   });
   it('shows cashier apps only when their existing permissions allow them', async () => {
     const cashier = {
@@ -1211,7 +1210,7 @@ describe('KEEN application platform', () => {
     await ready();
     expect(window.location.pathname).toBe('/apps');
   });
-  it('keeps shop reports admin-only while allowing hotel report users into Reports', () => {
+  it('keeps shop reports admin-only', () => {
     const restricted = {
       ...testUser,
       roleKeys: ['SHOP_MANAGER'],
@@ -1225,32 +1224,15 @@ describe('KEEN application platform', () => {
       roleKeys: ['SHOP_MANAGER'],
       permissionCodes: ['hotel:reports'],
     };
-    expect(canAccessPath(hotelReporter, '/reports')).toBe(true);
+    expect(canAccessPath(hotelReporter, '/reports')).toBe(false);
     expect(visibleApps(restricted, true).some((app) => app.planned)).toBe(false);
     expect(searchApps(testUser, 'barcode').map((app) => app.id)).toEqual(['products']);
-  });
-  it('shows hotel reports in Reports without loading shop report data for hotel-only users', async () => {
-    const hotelReporter = {
-      ...testUser,
-      roleKeys: ['SHOP_MANAGER'],
-      permissionCodes: ['hotel:reports'],
-      branchIds: [testBranches[0].id],
-    };
-    const fetch = api(hotelReporter);
-    open('/reports');
-    expect(await screen.findByRole('heading', { name: 'Hotel reports' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Liquor store reports' })).not.toBeInTheDocument();
-    expect(document.querySelector('.hotel-reports-embedded .hotel-report-filters')).toBeVisible();
-    expect(
-      fetch.mock.calls.some(
-        ([input]) => new URL(String(input), 'http://localhost').pathname === '/api/v1/sales',
-      ),
-    ).toBe(false);
   });
   it('shows summary and VAT settings without hotel controls or explanatory copy', async () => {
     api();
     open('/settings');
     await screen.findByRole('heading', { name: 'Settings' });
+    expect(within(screen.getByRole('complementary', { name: 'Primary navigation' })).getAllByRole('link', { name: 'Settings' })).toHaveLength(1);
     expect(await screen.findByLabelText('Automatic daily summary at 9:00 PM')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'VAT Settings' })).toBeInTheDocument();
     const vatCategories = screen.getByRole('region', { name: 'Product VAT Categories' });
@@ -1262,37 +1244,16 @@ describe('KEEN application platform', () => {
     expect(screen.queryByText(/For unfinished stock entries/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Leave all unchecked/)).not.toBeInTheDocument();
   });
-  it('hides hotel reports and their shortcut when disabled for a shop organization', async () => {
-    api(testUser, testBranches, { ...testOrganization, showHotelReports: false });
+  it('does not show hotel reports even when the legacy setting is enabled', async () => {
+    api(testUser, testBranches, { ...testOrganization, showHotelReports: true });
     open('/reports');
     expect(await screen.findByRole('heading', { name: 'Liquor store reports' })).toBeInTheDocument();
+    for (const label of ['Q1 (Jan - Mar)', 'Q2 (Apr - Jun)', 'Q3 (Jul - Sep)', 'Q4 (Oct - Dec)']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(document.querySelector('#daily-sales-summaries')).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Hotel reports' })).not.toBeInTheDocument();
     expect(document.querySelector('#hotel-report-section')).not.toBeInTheDocument();
-  });
-  it('respects disabled hotel report visibility for users with hotel-only report access', async () => {
-    const hotelReporter = {
-      ...testUser,
-      roleKeys: ['SHOP_MANAGER'],
-      permissionCodes: ['hotel:reports'],
-      branchIds: [testBranches[0].id],
-    };
-    const fetch = api(hotelReporter, testBranches, {
-      ...testOrganization,
-      showHotelReports: false,
-    });
-    open('/reports');
-    expect(
-      await screen.findByRole('heading', {
-        name: 'Hotel reports are hidden on the main Reports page',
-      }),
-    ).toBeInTheDocument();
-    expect(document.querySelector('.hotel-report-filters')).not.toBeInTheDocument();
-    expect(
-      fetch.mock.calls.some(
-        ([input]) =>
-          new URL(String(input), 'http://localhost').pathname === '/api/v1/hotel/reports',
-      ),
-    ).toBe(false);
   });
   it('imports an itemized supplier QR into editable receipt lines without posting stock', async () => {
     const user = userEvent.setup();

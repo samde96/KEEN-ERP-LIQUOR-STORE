@@ -269,12 +269,6 @@ export default function AppLayout({
           })}
         </nav>
         <div className="platform-rail-bottom">
-          {canAccessPath(user, '/settings') && (
-            <NavLink to="/settings">
-              <i className="bi bi-gear" aria-hidden="true" />
-              Settings
-            </NavLink>
-          )}
           <NavLink to="/help">
             <i className="bi bi-question-circle" aria-hidden="true" />
             Help & support

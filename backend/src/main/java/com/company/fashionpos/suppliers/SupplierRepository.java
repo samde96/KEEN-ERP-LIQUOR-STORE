@@ -9,6 +9,14 @@ import org.springframework.data.repository.query.Param;
 
 public interface SupplierRepository extends JpaRepository<Supplier, UUID> {
 
+  @Query(value = """
+      select exists (select 1 from products where supplier_id = :supplierId)
+          or exists (select 1 from rfq_supplier_quotes where supplier_id = :supplierId)
+          or exists (select 1 from purchase_orders where supplier_id = :supplierId)
+          or exists (select 1 from supplier_invoices where supplier_id = :supplierId)
+      """, nativeQuery = true)
+  boolean hasLinkedRecords(@Param("supplierId") UUID supplierId);
+
   @Query(
       """
             select supplier

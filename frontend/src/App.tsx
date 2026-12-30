@@ -55,20 +55,15 @@ import CrmOverview from './components/CrmOverview';
 import CommercialFormSection from './components/CommercialFormSection';
 import VariantProductFields, { isSellableProduct } from './components/VariantProductFields';
 import PosPreferencesPanel from './components/PosPreferencesPanel';
-import DailySalesReportsPanel from './components/DailySalesReportsPanel';
 import CashierShiftsPage from './components/CashierShiftsPage';
 import JournalHelp from './components/JournalHelp';
 import MpesaPaymentPanel from './components/MpesaPaymentPanel';
 import TillPaymentPanel from './components/TillPaymentPanel';
 import LocationsPage from './components/LocationsPage';
-import HotelReports from './hotel/HotelReports';
-import { getHotelSalesHistory } from './hotel/api';
-import type { HotelSalesHistoryOrder } from './hotel/types';
 import HrPage from './hr/HrPage';
 import HrAdminDashboard from './hr/HrAdminDashboard';
 import MyAvailabilityPage from './hr/MyAvailabilityPage';
 import PayrollPage from './hr/PayrollPage';
-import { businessDate } from './hotel/utils';
 import ProductPhotoInput from './components/ProductPhotoInput';
 import OfflineStatus, {
   ConnectionBadge,
@@ -136,6 +131,7 @@ import {
   updateProductPrices,
   deactivateProduct,
   deactivateSupplier,
+  deleteSupplier,
   deleteCustomer,
   deleteRole,
   disableUser,
@@ -463,10 +459,10 @@ const reportPeriodOptions: { period: ReportPeriod; label: string; icon: string }
   { period: 'week', label: 'This Week', icon: 'bi-calendar-week' },
   { period: 'month', label: 'This Month', icon: 'bi-calendar-month' },
   { period: 'custom', label: 'Custom', icon: 'bi-sliders' },
-  { period: 'q1', label: 'Q1 (Janâ€“Mar)', icon: 'bi-calendar3' },
-  { period: 'q2', label: 'Q2 (Aprâ€“Jun)', icon: 'bi-calendar3' },
-  { period: 'q3', label: 'Q3 (Julâ€“Sep)', icon: 'bi-calendar3' },
-  { period: 'q4', label: 'Q4 (Octâ€“Dec)', icon: 'bi-calendar3' },
+  { period: 'q1', label: 'Q1 (Jan - Mar)', icon: 'bi-calendar3' },
+  { period: 'q2', label: 'Q2 (Apr - Jun)', icon: 'bi-calendar3' },
+  { period: 'q3', label: 'Q3 (Jul - Sep)', icon: 'bi-calendar3' },
+  { period: 'q4', label: 'Q4 (Oct - Dec)', icon: 'bi-calendar3' },
   { period: 'year', label: 'Whole year', icon: 'bi-calendar-range' },
 ];
 
@@ -719,7 +715,7 @@ function PlatformRoutes({
           element={<ProductsPage organization={organization} view="categories" />}
         />
         <Route path="/products" element={<Navigate to="/product-catalog" replace />} />
-        <Route path="/suppliers" element={<SuppliersPage organization={organization} />} />
+        <Route path="/suppliers" element={<SuppliersPage />} />
         <Route
           path="/customers"
           element={<CustomersPage key={branchId} branches={branches} organization={organization} />}
@@ -1016,9 +1012,12 @@ function PosWorkspace({
   const offline = useOffline();
   const queryClient = useQueryClient();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const productGridRef = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState('');
   const scannerBuffer = useRef({ value: '', time: 0 });
   const [category, setCategory] = useState('All');
+  const [productPage, setProductPage] = useState(0);
+  const [productColumns, setProductColumns] = useState(4);
   const [cart, setCart] = useState<CartLine[]>([]);
   const [customer, setCustomer] = useState('Walk-in Customer');
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -1075,6 +1074,35 @@ function PosWorkspace({
       `${product.name} ${product.sku} ${product.barcode ?? ''} ${product.categoryName} ${product.department ?? ''} ${product.sizes.join(' ')} ${product.colors.join(' ')}`.toLowerCase();
     return isSellableProduct(product) && matchesCategory && haystack.includes(search.toLowerCase());
   });
+
+  useEffect(() => {
+    setProductPage(0);
+  }, [search, category]);
+
+  useEffect(() => {
+    const grid = productGridRef.current;
+    if (!grid) return;
+    const updateColumns = () => {
+      const columns = getComputedStyle(grid).gridTemplateColumns.trim();
+      if (columns && columns !== 'none' && !columns.includes('repeat(')) {
+        setProductColumns(Math.max(1, columns.split(/\s+/).length));
+      }
+    };
+    updateColumns();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateColumns);
+    observer?.observe(grid);
+    window.addEventListener('resize', updateColumns);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', updateColumns);
+    };
+  }, [visibleProducts.length, productsQuery.isPending, inventoryQuery.isPending]);
+
+  const productsPerPage = productColumns * 2;
+  const productPageCount = Math.max(1, Math.ceil(visibleProducts.length / productsPerPage));
+  const currentProductPage = Math.min(productPage, productPageCount - 1);
+  const productPageStart = currentProductPage * productsPerPage;
+  const displayedProducts = visibleProducts.slice(productPageStart, productPageStart + productsPerPage);
 
   const cartProducts = cart
     .map((line) => {
@@ -1449,8 +1477,9 @@ function PosWorkspace({
                 detail="Products registered in the catalog will appear here."
               />
             ) : (
-              <div className="product-grid">
-                {visibleProducts.map((product, index) => {
+              <>
+              <div className="product-grid" ref={productGridRef}>
+                {displayedProducts.map((product, index) => {
                   const availableQuantity = availableForProduct(product);
 
                   return (
@@ -1460,7 +1489,7 @@ function PosWorkspace({
                         type="button"
                         onClick={() => addToCart(product)}
                       >
-                        <ProductImage product={product} index={index} />
+                        <ProductImage product={product} index={productPageStart + index} />
                         <div className="product-card-body">
                           <h3>{product.name}</h3>
                           <p>
@@ -1488,6 +1517,16 @@ function PosWorkspace({
                   );
                 })}
               </div>
+              {productPageCount > 1 && (
+                <nav className="pos-product-pagination" aria-label="Product pages">
+                  <span aria-live="polite">Showing {productPageStart + 1}-{Math.min(productPageStart + productsPerPage, visibleProducts.length)} of {visibleProducts.length}</span>
+                  <div>
+                    <button className="secondary-action compact-action" type="button" disabled={currentProductPage === 0} onClick={() => setProductPage(currentProductPage - 1)}>Previous</button>
+                    <button className="secondary-action compact-action" type="button" disabled={currentProductPage === productPageCount - 1} onClick={() => setProductPage(currentProductPage + 1)}>Next</button>
+                  </div>
+                </nav>
+              )}
+              </>
             )}
           </section>
 
@@ -2515,44 +2554,20 @@ function SalesPage({ organization }: { organization: Organization }) {
     queryKey: ['sales', 'page', normalizedDateRange.from, normalizedDateRange.to],
     queryFn: () => getSales(salesParams),
   });
-  const hotelSalesQuery = useQuery({
-    queryKey: [
-      'hotel',
-      'sales-history',
-      platformBranchId,
-      normalizedDateRange.from,
-      normalizedDateRange.to,
-    ],
-    queryFn: () =>
-      getHotelSalesHistory(
-        normalizedDateRange.from,
-        normalizedDateRange.to,
-        platformBranchId || undefined,
-      ),
-  });
   const [selectedReceipt, setSelectedReceipt] = useState<Sale | null>(null);
   const [expandedSaleId, setExpandedSaleId] = useState<string | null>(null);
   const sales = inBranch(salesQuery.data ?? [], platformBranchId);
-  const hotelSales = inBranch(hotelSalesQuery.data ?? [], platformBranchId);
-  const totalSales =
-    sales.reduce((sum, sale) => sum + sale.totalAmount, 0) +
-    hotelSales.reduce((sum, order) => sum + order.total, 0);
-  const totalItems =
-    sales.reduce(
-      (sum, sale) => sum + sale.lines.reduce((lineSum, line) => lineSum + line.quantity, 0),
-      0,
-    ) +
-    hotelSales.reduce(
-      (sum, order) => sum + order.lines.reduce((lineSum, line) => lineSum + line.quantity, 0),
-      0,
-    );
-  const totalTransactions = sales.length + hotelSales.length;
+  const totalSales = sales.reduce((sum, sale) => sum + sale.totalAmount, 0);
+  const totalItems = sales.reduce(
+    (sum, sale) => sum + sale.lines.reduce((lineSum, line) => lineSum + line.quantity, 0), 0,
+  );
+  const totalTransactions = sales.length;
 
   return (
     <section className="table-workspace">
       <PageHeader
         title="Sales"
-        subtitle="Completed POS sales and Hotel restaurant orders for the selected dates."
+        subtitle="Completed store sales for the selected dates."
       />
 
       <div className="catalog-filter-bar">
@@ -2599,15 +2614,14 @@ function SalesPage({ organization }: { organization: Organization }) {
         />
       </div>
 
-      {salesQuery.isPending || hotelSalesQuery.isPending ? (
+      {salesQuery.isPending ? (
         <LoadingPanel label="Loading sales..." />
-      ) : salesQuery.isError || hotelSalesQuery.isError ? (
+      ) : salesQuery.isError ? (
         <EmptyState
           icon="bi-exclamation-circle"
           title="Sales could not be loaded"
           detail={
             salesQuery.error?.message ??
-            hotelSalesQuery.error?.message ??
             'Refresh the page or try again after the API is available.'
           }
         />
@@ -2615,7 +2629,7 @@ function SalesPage({ organization }: { organization: Organization }) {
         <EmptyState
           icon="bi-receipt"
           title="No sales recorded"
-          detail="Completed POS sales and paid Hotel restaurant orders for the selected dates will appear here."
+          detail="Completed store sales for the selected dates will appear here."
         />
       ) : (
         <>
@@ -2728,52 +2742,6 @@ function SalesPage({ organization }: { organization: Organization }) {
                             <i className="bi bi-three-dots-vertical" aria-hidden="true" />
                           </button>
                         </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          )}
-          {hotelSales.length > 0 && (
-            <section className="sales-history-section">
-              <h2>Hotel restaurant orders</h2>
-              <div className="responsive-table mobile-compact-table sales-history-table">
-                <table aria-label="Hotel restaurant sales history">
-                  <thead>
-                    <tr>
-                      <th>Order</th>
-                      <th>Location</th>
-                      <th>Customer</th>
-                      <th>Food and products sold</th>
-                      <th>Payment</th>
-                      <th>Total</th>
-                      <th>Sold At</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {hotelSales.map((order) => (
-                      <tr key={`hotel-${order.id}`}>
-                        <td data-label="Order">{order.reference}</td>
-                        <td data-label="Location">{order.branchName}</td>
-                        <td data-label="Customer">{order.customerName || 'Walk-in Customer'}</td>
-                        <td data-label="Food and products sold">
-                          <ul className="sales-history-items">
-                            {order.lines.map((line, index) => (
-                              <li key={`${order.id}-${line.itemId}-${index}`}>
-                                <span className="sales-history-item-type">
-                                  {line.itemType === 'FOOD' ? 'Food' : 'Product'}
-                                </span>{' '}
-                                {line.itemName} Ã— {line.quantity}
-                              </li>
-                            ))}
-                          </ul>
-                        </td>
-                        <td data-label="Payment">{order.method}</td>
-                        <td data-label="Total">
-                          {formatMoney(order.total, organization.currencyCode)}
-                        </td>
-                        <td data-label="Sold At">{formatDateTime(order.createdAt)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -11334,26 +11302,10 @@ function Dashboard({ branches, currentUser, organization }: DashboardProps) {
     'reports:view',
   ]);
   const todayRange = reportPeriodRange('today');
-  const canViewHotelSales =
-    hasAnyPermission(currentUser, ['admin:manage', 'reports:view', 'sales:view']) ||
-    isHotelSalesManagerUser(currentUser);
   const inventoryQuery = useQuery({ queryKey: ['inventory'], queryFn: getInventory });
   const salesQuery = useQuery({
     queryKey: ['sales'],
     queryFn: () => getSales(),
-    refetchOnMount: 'always',
-  });
-  const hotelSalesQuery = useQuery({
-    queryKey: [
-      'hotel-sales-history',
-      'dashboard',
-      todayRange.from,
-      todayRange.to,
-      platformBranchId,
-    ],
-    queryFn: () =>
-      getHotelSalesHistory(todayRange.from ?? '', todayRange.to ?? '', platformBranchId),
-    enabled: canViewHotelSales,
     refetchOnMount: 'always',
   });
   const expensesQuery = useQuery({
@@ -11374,7 +11326,6 @@ function Dashboard({ branches, currentUser, organization }: DashboardProps) {
   });
   const inventory = inBranch(inventoryQuery.data ?? [], platformBranchId);
   const sales = inBranch(salesQuery.data ?? [], platformBranchId);
-  const hotelSales = hotelSalesQuery.data ?? [];
   const expenses = inBranch(expensesQuery.data ?? [], platformBranchId);
   const stockAdjustmentSummary = platformBranchId
     ? stockAdjustmentSummaryFromAdjustments(
@@ -11382,12 +11333,11 @@ function Dashboard({ branches, currentUser, organization }: DashboardProps) {
       )
     : (stockAdjustmentSummaryQuery.data ?? emptyStockAdjustmentSummary());
   const dashboardSales = sales.filter((sale) => isWithinReportRange(sale.soldAt, todayRange));
-  const dashboardHotelSales = hotelSales;
   const dashboardExpenses = expenses.filter((expense) =>
     isWithinReportRange(expense.incurredAt, todayRange),
   );
   const dashboardInventory = inventory;
-  const totalSales = salesTotal(dashboardSales) + hotelSalesTotal(dashboardHotelSales);
+  const totalSales = salesTotal(dashboardSales);
   const grossProfit = grossProfitFromSales(dashboardSales);
   const totalExpenses = expensesTotal(
     dashboardExpenses.filter((expense) => expense.status !== 'VOID'),
@@ -11398,8 +11348,8 @@ function Dashboard({ branches, currentUser, organization }: DashboardProps) {
     totalExpenses,
     grossProfit - totalExpenses,
   ).filter((metric) => showProfit || !metric.profitOnly);
-  const dashboardSalesTrend = dashboardSalesTrendFromSales(dashboardSales, dashboardHotelSales);
-  const paymentMethodTotals = dashboardPaymentMethodTotals(dashboardSales, dashboardHotelSales);
+  const dashboardSalesTrend = dashboardSalesTrendFromSales(dashboardSales);
+  const paymentMethodTotals = dashboardPaymentMethodTotals(dashboardSales);
   const paymentColors: Record<string, string> = {
     'M-Pesa': '#16a76a',
     Cash: '#2563eb',
@@ -11448,7 +11398,6 @@ function Dashboard({ branches, currentUser, organization }: DashboardProps) {
     !showProfit ||
     inventoryQuery.isPending ||
     salesQuery.isPending ||
-    hotelSalesQuery.isPending ||
     expensesQuery.isPending ||
     (canViewStockAdjustments && stockAdjustmentSummaryQuery.isPending);
 
@@ -11490,7 +11439,7 @@ function Dashboard({ branches, currentUser, organization }: DashboardProps) {
                       stockAdjustmentSummary,
                       totalExpenses,
                       totalSales,
-                      transactions: dashboardSales.length + dashboardHotelSales.length,
+                      transactions: dashboardSales.length,
                     })
                   }
                 >
@@ -11581,22 +11530,6 @@ function Dashboard({ branches, currentUser, organization }: DashboardProps) {
         ))}
       </div>
 
-      {dashboardHotelSales.length > 0 ? (
-        <div className="info-strip">
-          <i className="bi bi-info-circle-fill" aria-hidden="true" />
-          <span>
-            Hotel revenue is included in Net Sales; profit estimates remain based on retail sales
-            because Hotel order costs are not available.
-          </span>
-        </div>
-      ) : null}
-
-      {hotelSalesQuery.isError ? (
-        <p className="form-error" role="alert">
-          Hotel restaurant sales could not be loaded. Dashboard sales totals may be incomplete.
-        </p>
-      ) : null}
-
       <div className="dashboard-chart-grid">
         <section className="chart-panel sales-trend-panel">
           <p className="dashboard-section-kicker">EVERY SALE TELLS A STORY</p>
@@ -11686,7 +11619,7 @@ function Dashboard({ branches, currentUser, organization }: DashboardProps) {
             title="Sales by Payment Method"
             tone="green"
           />
-          {salesQuery.isPending || hotelSalesQuery.isPending ? (
+          {salesQuery.isPending ? (
             <LoadingPanel label="Loading payment totals..." />
           ) : (
             <DonutChart
@@ -11758,7 +11691,6 @@ function Dashboard({ branches, currentUser, organization }: DashboardProps) {
           <ProductRankingTable
             organization={organization}
             sales={dashboardSales}
-            hotelOrders={dashboardHotelSales}
             showProfit={showProfit}
           />
         </section>
@@ -11859,10 +11791,6 @@ function salesTotal(sales: Sale[]) {
   return sales.reduce((sum, sale) => sum + sale.totalAmount, 0);
 }
 
-function hotelSalesTotal(orders: HotelSalesHistoryOrder[]) {
-  return orders.reduce((sum, order) => sum + order.total, 0);
-}
-
 function grossProfitFromSales(sales: Sale[]) {
   return sales.reduce(
     (saleSum, sale) =>
@@ -11875,8 +11803,8 @@ function saleLineGrossProfit(line: Sale['lines'][number]) {
   return (line.unitPrice - (line.costPrice ?? line.unitPrice)) * line.quantity;
 }
 
-function dashboardSalesTrendFromSales(sales: Sale[], hotelOrders: HotelSalesHistoryOrder[] = []) {
-  if (sales.length === 0 && hotelOrders.length === 0) {
+function dashboardSalesTrendFromSales(sales: Sale[]) {
+  if (sales.length === 0) {
     return [{ day: 'Current', netSales: 0, cumulativeSales: 0 }];
   }
 
@@ -11903,9 +11831,7 @@ function dashboardSalesTrendFromSales(sales: Sale[], hotelOrders: HotelSalesHist
   for (const sale of sales) {
     addSaleToHour(sale.soldAt, sale.totalAmount);
   }
-  for (const order of hotelOrders) {
-    addSaleToHour(order.createdAt, order.total);
-  }
+
 
   if (rowsByHour.size === 0) {
     return [{ day: 'Current', netSales: 0, cumulativeSales: 0 }];
@@ -11920,34 +11846,12 @@ function dashboardSalesTrendFromSales(sales: Sale[], hotelOrders: HotelSalesHist
     });
 }
 
-function dashboardPaymentMethodTotals(sales: Sale[], hotelOrders: HotelSalesHistoryOrder[]) {
+function dashboardPaymentMethodTotals(sales: Sale[]) {
   const totals = new Map<string, number>();
   const colors = new Map<string, string>();
   for (const payment of paymentMethodTotalsFromSales(sales)) {
     totals.set(payment.name, payment.value);
     colors.set(payment.name, payment.color);
-  }
-
-  const hotelPaymentLabels: Record<HotelSalesHistoryOrder['method'], string> = {
-    CASH: 'Cash',
-    MPESA: 'M-Pesa',
-    CARD: 'Card',
-    BANK: 'Bank transfer',
-    ROOM: 'Room charge',
-    UNPAID: 'Unpaid',
-  };
-  const hotelPaymentColors: Record<HotelSalesHistoryOrder['method'], string> = {
-    CASH: '#2563eb',
-    MPESA: '#16a76a',
-    CARD: '#f5b916',
-    BANK: '#7357e8',
-    ROOM: '#0ea5a4',
-    UNPAID: '#94a3b8',
-  };
-  for (const order of hotelOrders) {
-    const label = hotelPaymentLabels[order.method];
-    totals.set(label, (totals.get(label) ?? 0) + order.total);
-    colors.set(label, hotelPaymentColors[order.method]);
   }
 
   const totalPayments = [...totals.values()].reduce((sum, value) => sum + value, 0);
@@ -12742,17 +12646,14 @@ function optionalPositiveAmount(value?: number) {
   return value && value > 0 ? value : undefined;
 }
 
-function SuppliersPage({ organization }: { organization: Organization }) {
+function SuppliersPage() {
   const queryClient = useQueryClient();
   const suppliersQuery = useQuery({ queryKey: ['suppliers'], queryFn: getSuppliers });
   const suppliers = suppliersQuery.data ?? [];
-  const activeSuppliers = suppliers.filter((supplier) => supplier.status === 'ACTIVE');
-  const inactiveSuppliers = suppliers.length - activeSuppliers.length;
-  const contactableSuppliers = suppliers.filter((supplier) => supplier.phone || supplier.email);
-  const supplierOutstanding = suppliers.reduce(
-    (sum, supplier) => sum + (supplier.outstandingBalance ?? 0),
-    0,
-  );
+  const [formOpen, setFormOpen] = useState(false);
+  const dialogRef = useRef<HTMLElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const newButtonRef = useRef<HTMLButtonElement>(null);
   const [editingSupplierId, setEditingSupplierId] = useState<string | null>(null);
   const [form, setForm] = useState<SupplierFormState>(defaultSupplierForm);
   const [message, setMessage] = useState('');
@@ -12765,7 +12666,9 @@ function SuppliersPage({ organization }: { organization: Organization }) {
     onSuccess: async (savedSupplier) => {
       await queryClient.invalidateQueries({ queryKey: ['suppliers'] });
       setEditingSupplierId(null);
+      setFormOpen(false);
       setForm(defaultSupplierForm());
+      newButtonRef.current?.focus();
       setMessage(`${savedSupplier.name} saved.`);
     },
   });
@@ -12790,10 +12693,23 @@ function SuppliersPage({ organization }: { organization: Organization }) {
     },
   });
 
+  const deleteSupplierMutation = useMutation({
+    mutationFn: deleteSupplier,
+    onSuccess: async (_result, supplierId) => {
+      await queryClient.invalidateQueries({ queryKey: ['suppliers'] });
+      if (editingSupplierId === supplierId) {
+        setEditingSupplierId(null);
+        setFormOpen(false);
+      }
+      setMessage('Supplier deleted.');
+    },
+  });
+
   const isBusy =
     saveSupplierMutation.isPending ||
     deactivateSupplierMutation.isPending ||
-    reactivateSupplierMutation.isPending;
+    reactivateSupplierMutation.isPending ||
+    deleteSupplierMutation.isPending;
 
   function updateForm<K extends keyof SupplierFormState>(field: K, value: SupplierFormState[K]) {
     setForm((current) => ({
@@ -12809,12 +12725,50 @@ function SuppliersPage({ organization }: { organization: Organization }) {
     setMessage('');
   }
 
+  function closeForm() {
+    if (saveSupplierMutation.isPending) return;
+    setFormOpen(false);
+    setError('');
+    newButtonRef.current?.focus();
+  }
+
   function editSupplier(supplier: Supplier) {
+    setFormOpen(true);
     setEditingSupplierId(supplier.id);
     setForm(supplierToRequest(supplier));
     setError('');
     setMessage('');
   }
+
+  useEffect(() => {
+    if (!formOpen) return;
+    nameRef.current?.focus();
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saveSupplierMutation.isPending) {
+        event.preventDefault();
+        setFormOpen(false);
+        setError('');
+        newButtonRef.current?.focus();
+      }
+      if (event.key === 'Tab') {
+        const elements = dialogRef.current?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)',
+        );
+        if (!elements?.length) return;
+        const first = elements[0];
+        const last = elements[elements.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [formOpen, saveSupplierMutation.isPending]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -12842,221 +12796,32 @@ function SuppliersPage({ organization }: { organization: Organization }) {
     }
   }
 
+  async function handleDelete(supplier: Supplier) {
+    if (isBusy || !window.confirm(`Permanently delete ${supplier.name}? Suppliers linked to products or purchasing records cannot be deleted.`)) return;
+    setError('');
+    setMessage('');
+    try {
+      await deleteSupplierMutation.mutateAsync(supplier.id);
+    } catch (caughtError) {
+      setError(caughtError instanceof Error ? caughtError.message : 'Unable to delete supplier');
+    }
+  }
+
   return (
     <section className="branch-workspace">
       <PageHeader
         title="Suppliers"
         subtitle="Register suppliers used when receiving stock."
         action={
-          <button className="primary-action compact-action" type="button" onClick={resetForm}>
+          <button ref={newButtonRef} className="primary-action compact-action" type="button" onClick={() => { resetForm(); setFormOpen(true); }}>
             <i className="bi bi-plus-lg" aria-hidden="true" />
             New Supplier
           </button>
         }
       />
 
-      <div className="branch-summary-row">
-        <SummaryMetric
-          icon="bi-truck"
-          label="Active Suppliers"
-          value={String(activeSuppliers.length)}
-          tone="green"
-        />
-        <SummaryMetric
-          icon="bi-pause-circle"
-          label="Inactive Suppliers"
-          value={String(inactiveSuppliers)}
-          tone="orange"
-        />
-        <SummaryMetric
-          icon="bi-person-lines-fill"
-          label="With Contact Details"
-          value={String(contactableSuppliers.length)}
-          tone="blue"
-        />
-        <SummaryMetric
-          icon="bi-cash-stack"
-          label="Outstanding"
-          value={formatMoney(supplierOutstanding, organization.currencyCode)}
-          tone="purple"
-        />
-      </div>
-
-      <div className="management-grid">
-        <section className="panel-card branch-form-panel">
-          <PanelHeader
-            icon={editingSupplier ? 'bi-pencil-square' : 'bi-plus-square'}
-            title={editingSupplier ? 'Edit Supplier' : 'Register Supplier'}
-          />
-
-          <form className="record-form" onSubmit={handleSubmit}>
-            <label className="field-stack">
-              <span>Supplier Name</span>
-              <input
-                required
-                maxLength={160}
-                value={form.name}
-                onChange={(event) => updateForm('name', event.target.value)}
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>Supplier Code</span>
-              <input
-                maxLength={40}
-                value={form.supplierCode ?? ''}
-                onChange={(event) => updateForm('supplierCode', event.target.value.toUpperCase())}
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>Company Name</span>
-              <input
-                maxLength={160}
-                value={form.companyName ?? ''}
-                onChange={(event) => updateForm('companyName', event.target.value)}
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>Contact Person</span>
-              <input
-                maxLength={160}
-                value={form.contactPerson}
-                onChange={(event) => updateForm('contactPerson', event.target.value)}
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>Phone</span>
-              <input
-                maxLength={40}
-                value={form.phone}
-                onChange={(event) => updateForm('phone', event.target.value)}
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>Email</span>
-              <input
-                maxLength={254}
-                type="email"
-                value={form.email}
-                onChange={(event) => updateForm('email', event.target.value)}
-              />
-            </label>
-
-            <label className="field-stack wide-field">
-              <span>Address</span>
-              <input
-                maxLength={255}
-                value={form.address ?? ''}
-                onChange={(event) => updateForm('address', event.target.value)}
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>KRA PIN</span>
-              <input
-                maxLength={40}
-                value={form.kraPin ?? ''}
-                onChange={(event) => updateForm('kraPin', event.target.value.toUpperCase())}
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>Payment Terms</span>
-              <input
-                maxLength={120}
-                value={form.paymentTerms ?? ''}
-                onChange={(event) => updateForm('paymentTerms', event.target.value)}
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>Credit Limit</span>
-              <input
-                min="0"
-                step="0.01"
-                type="number"
-                value={form.creditLimit ?? 0}
-                onChange={(event) => updateForm('creditLimit', Number(event.target.value) || 0)}
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>Outstanding Balance</span>
-              <input
-                min="0"
-                step="0.01"
-                type="number"
-                value={form.outstandingBalance ?? 0}
-                onChange={(event) =>
-                  updateForm('outstandingBalance', Number(event.target.value) || 0)
-                }
-              />
-            </label>
-
-            <label className="field-stack wide-field">
-              <span>Bank / Payment Information</span>
-              <textarea
-                maxLength={500}
-                value={form.bankDetails ?? ''}
-                onChange={(event) => updateForm('bankDetails', event.target.value)}
-              />
-            </label>
-
-            <label className="field-stack wide-field">
-              <span>Products Supplied</span>
-              <textarea
-                maxLength={500}
-                value={form.productsSupplied ?? ''}
-                onChange={(event) => updateForm('productsSupplied', event.target.value)}
-              />
-            </label>
-
-            <label className="field-stack wide-field">
-              <span>Notes</span>
-              <textarea
-                maxLength={500}
-                value={form.notes}
-                onChange={(event) => updateForm('notes', event.target.value)}
-              />
-            </label>
-
-            <label className="field-stack">
-              <span>Status</span>
-              <select
-                value={form.status}
-                onChange={(event) =>
-                  updateForm('status', event.target.value as SupplierFormState['status'])
-                }
-              >
-                <option value="ACTIVE">Active</option>
-                <option value="INACTIVE">Inactive</option>
-              </select>
-            </label>
-
-            <FormMessages error={error} message={message} />
-
-            <div className="form-actions">
-              {editingSupplier ? (
-                <button
-                  className="secondary-action compact-action"
-                  type="button"
-                  onClick={resetForm}
-                >
-                  Cancel
-                </button>
-              ) : null}
-              <button className="primary-action compact-action" type="submit" disabled={isBusy}>
-                <i className="bi bi-check2" aria-hidden="true" />
-                {isBusy ? 'Saving...' : editingSupplier ? 'Save Changes' : 'Register Supplier'}
-              </button>
-            </div>
-          </form>
-        </section>
-
+      {!formOpen && <FormMessages error={error} message={message} />}
+      <div className="supplier-list-layout">
         <section className="panel-card branch-list-panel">
           <PanelHeader icon="bi-list-check" title="Registered Suppliers" />
 
@@ -13080,13 +12845,9 @@ function SuppliersPage({ organization }: { organization: Organization }) {
                 <thead>
                   <tr>
                     <th>Supplier</th>
-                    <th>Code</th>
                     <th>Contact</th>
                     <th>Phone</th>
                     <th>Email</th>
-                    <th>KRA PIN</th>
-                    <th>Terms</th>
-                    <th>Balance</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
@@ -13100,15 +12861,9 @@ function SuppliersPage({ organization }: { organization: Organization }) {
                           {supplier.name}
                         </span>
                       </td>
-                      <td data-label="Code">{supplier.supplierCode || 'N/A'}</td>
                       <td data-label="Contact">{supplier.contactPerson || 'N/A'}</td>
                       <td data-label="Phone">{supplier.phone || 'N/A'}</td>
                       <td data-label="Email">{supplier.email || 'N/A'}</td>
-                      <td data-label="KRA PIN">{supplier.kraPin || 'N/A'}</td>
-                      <td data-label="Terms">{supplier.paymentTerms || 'N/A'}</td>
-                      <td data-label="Balance">
-                        {formatMoney(supplier.outstandingBalance ?? 0, organization.currencyCode)}
-                      </td>
                       <td data-label="Status">
                         <StatusPill
                           status={supplier.status === 'ACTIVE' ? 'posted' : 'pending'}
@@ -13143,6 +12898,10 @@ function SuppliersPage({ organization }: { organization: Organization }) {
                             />
                             {supplier.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
                           </button>
+                          <button className="text-button danger-text" type="button" disabled={isBusy} onClick={() => void handleDelete(supplier)} aria-label={`Delete ${supplier.name}`}>
+                            <i className="bi bi-trash" aria-hidden="true" />
+                            Delete
+                          </button>
                         </span>
                       </td>
                     </tr>
@@ -13153,6 +12912,44 @@ function SuppliersPage({ organization }: { organization: Organization }) {
           )}
         </section>
       </div>
+      {formOpen && (
+        <DialogBackdrop className="dialog-backdrop supplier-dialog-backdrop">
+          <section ref={dialogRef} className="panel-card branch-form-panel supplier-dialog" role="dialog" aria-modal="true" aria-labelledby="supplier-dialog-title">
+            <div className="supplier-dialog-header">
+              <div>
+                <h2 id="supplier-dialog-title">{editingSupplier ? 'Edit supplier' : 'New supplier'}</h2>
+                <p>Add the contact details you use when ordering stock.</p>
+              </div>
+              <button className="text-button supplier-dialog-close" type="button" aria-label="Close supplier form" disabled={isBusy} onClick={closeForm}>&times;</button>
+            </div>
+            <form className="record-form" onSubmit={handleSubmit}>
+              <label className="field-stack wide-field">
+                <span>Supplier name</span>
+                <input ref={nameRef} required maxLength={160} value={form.name} onChange={(event) => updateForm('name', event.target.value)} />
+              </label>
+              <label className="field-stack">
+                <span>Phone (optional)</span>
+                <input type="tel" maxLength={40} value={form.phone} onChange={(event) => updateForm('phone', event.target.value)} />
+              </label>
+              <label className="field-stack">
+                <span>Contact person (optional)</span>
+                <input maxLength={160} value={form.contactPerson} onChange={(event) => updateForm('contactPerson', event.target.value)} />
+              </label>
+              <label className="field-stack wide-field">
+                <span>Email (optional)</span>
+                <input type="email" maxLength={254} value={form.email} onChange={(event) => updateForm('email', event.target.value)} />
+              </label>
+              <FormMessages error={error} message="" />
+              <div className="form-actions wide-field">
+                <button className="secondary-action compact-action" type="button" disabled={isBusy} onClick={closeForm}>Cancel</button>
+                <button className="primary-action compact-action" type="submit" disabled={isBusy}>
+                  {isBusy ? 'Saving...' : editingSupplier ? 'Save changes' : 'Add supplier'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </DialogBackdrop>
+      )}
     </section>
   );
 }
@@ -13852,8 +13649,6 @@ const MANAGED_ROLE_KEYS = new Set([
   'ADMIN',
   'SHOP_MANAGER',
   'CASHIER',
-  'HOTEL_SALES_MANAGER',
-  'WAITER',
 ]);
 
 function isManagedRole(role: Role) {
@@ -14091,7 +13886,7 @@ function RolesPage() {
     <section className="branch-workspace">
       <PageHeader
         title="Roles"
-        subtitle="Manage system roles for Admin, Shop Manager, Cashier, Hotel Sales Manager and Waiter accounts. Assign roles to existing accounts when registering or editing users."
+        subtitle="Manage system roles for Admin, Shop Manager and Cashier accounts. Assign roles to existing accounts when registering or editing users."
         action={
           <div className="header-actions">
             <button
@@ -14484,7 +14279,7 @@ function UsersPage() {
   const usersQuery = useQuery({ queryKey: ['users'], queryFn: getUsers });
   const rolesQuery = useQuery({ queryKey: ['roles'], queryFn: getRoles });
   const users = usersQuery.data ?? [];
-  const roles = rolesQuery.data ?? [];
+  const roles = (rolesQuery.data ?? []).filter((role) => !['HOTEL_SALES_MANAGER', 'WAITER'].includes(role.key));
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [userDialogOpen, setUserDialogOpen] = useState(false);
   const userDialogRef = useRef<HTMLElement>(null);
@@ -18659,65 +18454,8 @@ function ReportsHub({
   organization: Organization;
   currentUser: CurrentUser;
 }) {
-  if (!hasPermission(currentUser, 'admin:manage')) {
-    return <HotelReportsHub organization={organization} />;
-  }
   return (
     <BusinessReportsHub branches={branches} organization={organization} currentUser={currentUser} />
-  );
-}
-
-function HotelReportsHub({ organization }: { organization: Organization }) {
-  const { branchId, branches: authorizedBranches, selectedBranch, changeBranch } = usePlatform();
-  const reportBranches = authorizedBranches.filter((branch) => branch.status === 'ACTIVE');
-  const reportDate = businessDate(selectedBranch?.timeZone ?? organization.timeZone);
-
-  return (
-    <section className="reports-workspace reports-center">
-      <PageHeader
-        eyebrow={`${organization.name.toUpperCase()} OPERATIONS`}
-        title="Hotel reports"
-        subtitle="Review accommodation, restaurant, stocked-product, and payment performance."
-      />
-      {organization.showHotelReports === false ? (
-        <section className="hotel-panel">
-          <h2>Hotel reports are hidden on the main Reports page</h2>
-          <p>
-            You can still open the dedicated hotel reports workspace from{' '}
-            <NavLink to="/hotel/reports">Hotel reports</NavLink>.
-          </p>
-        </section>
-      ) : !branchId ? (
-        <section className="hotel-panel hotel-location">
-          <i className="bi bi-buildings" aria-hidden="true" />
-          <h2>Choose a hotel location</h2>
-          <p>Select a location to view its hotel reports.</p>
-          {reportBranches.length ? (
-            <label className="hotel-field">
-              <span>Hotel location</span>
-              <select value="" onChange={(event) => void changeBranch(event.target.value)}>
-                <option value="">Choose a location</option>
-                {reportBranches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <p>No active locations are available.</p>
-          )}
-        </section>
-      ) : (
-        <div className="hotel-app hotel-reports-embedded">
-          <HotelReports
-            branchId={branchId}
-            currency={organization.currencyCode}
-            date={reportDate}
-          />
-        </div>
-      )}
-    </section>
   );
 }
 
@@ -18737,8 +18475,6 @@ function BusinessReportsHub({
   );
   const [selectedBranchId, setSelectedBranchId] = useState(platformBranchId);
   useEffect(() => setSelectedBranchId(platformBranchId), [platformBranchId]);
-  const [hotelReportBranchId, setHotelReportBranchId] = useState(platformBranchId);
-  useEffect(() => setHotelReportBranchId(platformBranchId), [platformBranchId]);
   const [selectedPeriod, setSelectedPeriod] = useState<ReportPeriod>('month');
   const [selectedQuarters, setSelectedQuarters] = useState<ReportQuarter[]>([]);
   const [selectedReportYear, setSelectedReportYear] = useState(() => new Date().getFullYear());
@@ -18961,12 +18697,6 @@ function BusinessReportsHub({
         subtitle={reportSubtitle}
         action={
           <div className="header-actions reports-header-actions">
-            {organization.showHotelReports !== false ? (
-              <a className="secondary-action compact-action" href="#hotel-report-section">
-                <i className="bi bi-buildings" aria-hidden="true" />
-                Hotel reports
-              </a>
-            ) : null}
             <button
               className="primary-action compact-action report-excel-action"
               type="button"
@@ -18981,8 +18711,6 @@ function BusinessReportsHub({
       />
 
       <p>Recorded sales turnover totals sale amounts for the selected dates and shop. Reversals are not deducted; reconcile them before using this figure for a turnover tax return. Dates use your device?s local time.</p>
-
-      <DailySalesReportsPanel branches={branches} timeZone={organization.timeZone} />
 
       {loadError ? (
         <p className="message-banner error" role="alert">
@@ -19101,50 +18829,6 @@ function BusinessReportsHub({
           </div>
         </div>
       </div>
-
-      {(hasPermission(currentUser, 'admin:manage') ||
-        hasPermission(currentUser, 'hotel:reports')) &&
-      organization.showHotelReports !== false ? (
-        <section id="hotel-report-section" className="report-hotel-section">
-          <div className="report-section-heading">
-            <div>
-              <h2>Hotel reports</h2>
-              <p>Accommodation, restaurant, stocked-product, and payment performance.</p>
-            </div>
-            <label className="report-date-field">
-              <span>Hotel location</span>
-              <select
-                aria-label="Hotel report location"
-                value={hotelReportBranchId}
-                onChange={(event) => setHotelReportBranchId(event.target.value)}
-              >
-                <option value="">Choose a location</option>
-                {activeBranches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {hotelReportBranchId ? (
-            <div className="hotel-app hotel-reports-embedded">
-              <HotelReports
-                branchId={hotelReportBranchId}
-                currency={organization.currencyCode}
-                date={businessDate(
-                  activeBranches.find((branch) => branch.id === hotelReportBranchId)?.timeZone ??
-                    organization.timeZone,
-                )}
-              />
-            </div>
-          ) : (
-            <div className="hotel-app hotel-reports-embedded">
-              <p className="hotel-hint">Choose a hotel location to load its reports.</p>
-            </div>
-          )}
-        </section>
-      ) : null}
 
       {isLoading ? <LoadingPanel label="Loading reports..." /> : null}
 
@@ -20945,15 +20629,13 @@ function DonutChart({
 function ProductRankingTable({
   organization,
   sales,
-  hotelOrders = [],
   showProfit = true,
 }: {
   organization: Organization;
   sales: Sale[];
-  hotelOrders?: HotelSalesHistoryOrder[];
   showProfit?: boolean;
 }) {
-  const productRows = [...productSalesRows(sales), ...hotelProductSalesRows(hotelOrders)]
+  const productRows = productSalesRows(sales)
     .sort(
       (first, second) => second.salesValue - first.salesValue || second.quantity - first.quantity,
     )
@@ -21007,40 +20689,6 @@ function ProductRankingTable({
       </table>
     </div>
   );
-}
-
-function hotelProductSalesRows(orders: HotelSalesHistoryOrder[]) {
-  const rows = new Map<
-    string,
-    {
-      productId: string;
-      productName: string;
-      quantity: number;
-      salesValue: number;
-      grossProfit: null;
-    }
-  >();
-
-  for (const order of orders) {
-    for (const line of order.lines) {
-      const productId = `hotel-${line.itemId}`;
-      const existing = rows.get(productId);
-      if (existing) {
-        existing.quantity += line.quantity;
-        existing.salesValue += line.total;
-      } else {
-        rows.set(productId, {
-          productId,
-          productName: line.itemName,
-          quantity: line.quantity,
-          salesValue: line.total,
-          grossProfit: null,
-        });
-      }
-    }
-  }
-
-  return [...rows.values()];
 }
 
 function productSalesRows(sales: Sale[]) {

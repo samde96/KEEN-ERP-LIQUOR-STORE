@@ -86,8 +86,7 @@ export default function HrPage({
   const hrLocations = branches.filter(
     (branch): branch is Branch =>
       branch.branchType === 'STORE' ||
-      branch.branchType === 'SHOP' ||
-      branch.branchType === 'HOTEL',
+      branch.branchType === 'SHOP',
   );
   const title =
     workspace === 'employees'
@@ -114,7 +113,7 @@ export default function HrPage({
                 ? 'Plan and update shifts for staff assigned to your stores and shops.'
                 : workspace === 'hours'
                   ? 'Set the weekly opening and closing times for each store or shop.'
-                  : 'Manage workforce information for your stores, shops and hotels.'}
+                  : 'Manage workforce information for your stores and shops.'}
           </p>
         </div>
       </header>

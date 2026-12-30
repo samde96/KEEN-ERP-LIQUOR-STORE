@@ -492,9 +492,13 @@ export function updateSupplier(supplierId: string, supplier: SupplierRequest) {
 }
 
 export function deactivateSupplier(supplierId: string) {
-  return requestJson<void>(`/api/v1/suppliers/${supplierId}`, {
-    method: 'DELETE',
+  return requestJson<void>(`/api/v1/suppliers/${supplierId}/deactivate`, {
+    method: 'PATCH',
   });
+}
+
+export function deleteSupplier(supplierId: string) {
+  return requestJson<void>(`/api/v1/suppliers/${supplierId}`, { method: 'DELETE' });
 }
 
 export function getProcurementSummary() {
