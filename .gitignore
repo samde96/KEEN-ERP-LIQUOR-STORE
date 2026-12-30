@@ -1,0 +1,142 @@
+# OS and editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+
+# Local environment and secrets
+keen-device-backup-*.json
+*.offline-backup.json
+.env
+.env.*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.p8
+*.env
+.envrc
+.npmrc
+.netrc
+!hravaila
+!IMAGES
+# Hosting CLI state (can contain project/account identifiers)
+.vercel/
+.render/
+
+# Logs
+*.log
+*.err.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Frontend dependencies, build output, and test artifacts
+node_modules/
+dist/
+build/
+dev-dist/
+coverage/
+.vite/
+.vite-inspect/
+*.tsbuildinfo
+playwright-report/
+test-results/
+blob-report/
+frontend/reports-check.png
+
+# Backend build output and local runtime data
+target/
+out/
+*.class
+.mvn/wrapper/maven-wrapper.jar
+.mvn/timing.properties
+dependency-reduced-pom.xml
+hs_err_pid*
+replay_pid*
+*.h2.db
+*.mv.db
+*.trace.db
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*.dump
+*.backup
+backups/
+uploads/
+application-local.yml
+application-local.yaml
+application-*.local.yml
+application-*.local.yaml
+
+# Python sample/runtime leftovers
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+main.py
+
+# Docker/local overrides
+docker-compose.override.yml
+
+# Eclipse/STS metadata
+.classpath
+.project
+.settings/
+.factorypath
+
+# Local API/debug scratch files
+ai_response.json
+login_response.json
+backend/ai_resp*.json
+backend/chat_payload.json
+backend/csrf_*.json
+backend/curl_*.json
+backend/curl_*.txt
+backend/cookies*.txt
+backend/headers*.txt
+backend/login_payload.json
+backend/login_resp*.json
+backend/response_body.json
+backend/resp_headers.txt
+
+# Local design references, prompts, and generated audits
+/images/
+/Screenshot*.png
+/crm.webp
+/prompt.MD
+/GUIDE.MD
+/Mpesaintegration.MD
+/docs/contrast-audit.json
+/github-ready*/
+
+# Local scratch files and infrastructure credentials
+.tmp*/
+.tmp/
+tmp/
+temp/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+credentials.json
+service-account*.json
+*-service-account.json
+
+# Keep Markdown documentation local
+*.[mM][dD]

@@ -1,0 +1,21 @@
+# Only inputs needed for the production frontend build.
+**
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!tsconfig.node.json
+!vite.config.ts
+!src/
+!src/**
+!public/
+!public/**
+!Dockerfile
+!nginx.conf
+!.dockerignore
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+keen-device-backup-*.json
+*.offline-backup.json

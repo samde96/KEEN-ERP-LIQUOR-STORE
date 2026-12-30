@@ -1,0 +1,55 @@
+# Use this Blueprint only for a repository containing both backend/ and frontend/.
+# For the existing separate backend repository, use backend/render.yaml instead.
+# Free plans are for evaluation; see docs/RENDER_DEPLOYMENT.md.
+services:
+  - type: web
+    name: keen-fashion-pos-backend
+    runtime: docker
+    plan: free
+    region: frankfurt
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: keen-fashion-pos-db
+          property: connectionString
+      - key: FASHIONPOS_DB_URL
+        fromDatabase:
+          name: keen-fashion-pos-db
+          property: connectionString
+      - key: FASHIONPOS_ADMIN_EMAIL
+        sync: false
+      - key: FASHIONPOS_ADMIN_PASSWORD
+        sync: false
+      - key: FASHIONPOS_ADMIN_DISPLAY_NAME
+        value: System Admin
+      - key: FASHIONPOS_ORGANIZATION_NAME
+        value: KEEN Fashions
+      - key: FASHIONPOS_CURRENCY_CODE
+        value: KES
+      - key: FASHIONPOS_TIME_ZONE
+        value: Africa/Nairobi
+      - key: FASHIONPOS_CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: FASHIONPOS_SESSION_COOKIE_SECURE
+        value: "true"
+      - key: FASHIONPOS_SESSION_COOKIE_SAME_SITE
+        value: "None"
+      - key: FASHIONPOS_LOGIN_RATE_LIMIT_ENABLED
+        value: "true"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+
+databases:
+  - name: keen-fashion-pos-db
+    plan: free
+    region: frankfurt
+    databaseName: fashion_pos
+    user: fashion_pos_app
+    postgresMajorVersion: "16"
+    ipAllowList: []

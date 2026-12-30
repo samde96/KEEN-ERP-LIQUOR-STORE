@@ -1,0 +1,26 @@
+; Proposed Cloudflare configuration based on all nine records supplied by user.
+; The api CNAME is DNS-only for Render custom-domain verification/TLS issuance.
+; Frontend, email, Google verification, and both Vercel TXT values are preserved.
+; Cloudflare flattens the apex CNAME; do not add an A record at the same name.
+; No changes have been applied to Cloudflare by preparing this file.
+; Edit existing records when possible; imports may conflict with existing data.
+; If Vercel requests a different www target, use its exact recommendation.
+; Add api.creativeaglemedia.co.ke to the Render service's Custom Domains.
+
+$ORIGIN creativeaglemedia.co.ke.
+$TTL 300
+
+; Website and API
+@       IN CNAME 934c6aad8eac0028.vercel-dns-017.com. ; cf_tags=cf-proxied:false
+www     IN CNAME cname.vercel-dns.com. ; cf_tags=cf-proxied:false
+api     IN CNAME keen-erp-all-business.onrender.com. ; cf_tags=cf-proxied:false
+
+; Existing Resend / Amazon SES email sending records
+send             3600 IN MX 10 feedback-smtp.eu-west-1.amazonses.com.
+send             3600 IN TXT "v=spf1 include:amazonses.com ~all"
+resend._domainkey 3600 IN TXT "p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDdhYI3G+Qye1v9Y1oTIac+x38QBBHIE+eq3H5Yd3uXILqMg+5arxUt/uf9sQAR1Y2ge58zNXZdccB5eU/RXmw4pC1cakzQxvBIq6nVQDn+NzglKp56+k/URWf5+VkKyS1Y+euQewM9SRpuFQ/+wZQ6lIXy6eV7ImQga4kJSQJVXwIDAQAB"
+
+; Existing Google and Vercel ownership verification
+@       3600 IN TXT "google-site-verification=MWRFxRQzGKuQb_MYuXWWQ-m0eLG3yaC3SDCWlm7eqnw"
+_vercel      IN TXT "vc-domain-verify=creativeaglemedia.co.ke,185816d2930e36674820"
+_vercel  600 IN TXT "vc-domain-verify=creativeaglemedia.co.ke,a25ffb8e5acc8a9a4cc6,dc"
